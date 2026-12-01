@@ -34,12 +34,13 @@ import streamlit as st
 
 import competency
 import gsheets
+import dqa
 import visit_tools
 
 # Form keys as they appear in the secrets ([kobo.forms.<KEY>]) -> the Sheet tab they feed.
-FORM_SHEETS = ("DQA", "SSM", "LV", "COMP", "TOOLS")
-SHEET_FOR = {"DQA": "DQA", "SSM": "SSM", "LV": "LV", "COMP": "Competency", "TOOLS": "VisitTools"}
-FORM_LABEL = {"DQA": "DQA", "SSM": "Support Supervision", "LV": "Learning Visit", "COMP": "Competency", "TOOLS": "Visit tools"}
+FORM_SHEETS = ("DQA", "SSM", "LV", "COMP", "TOOLS", "RDQA")
+SHEET_FOR = {"DQA": "DQA", "SSM": "SSM", "LV": "LV", "COMP": "Competency", "TOOLS": "VisitTools", "RDQA": "DQAVisit"}
+FORM_LABEL = {"DQA": "DQA", "SSM": "Support Supervision", "LV": "Learning Visit", "COMP": "Competency", "TOOLS": "Visit tools", "RDQA": "Full DQA tool"}
 
 # The forms we generate store choice *names* (machine values) in Kobo; the Sheet has always
 # held the readable text (that's what the in-app forms write). Translate on the way in.
@@ -314,6 +315,15 @@ def sync_form(form_key: str) -> dict:
         comp_known, comp_deleted = gsheets.get_kobo_ids("Competency"), gsheets.get_kobo_deleted_ids("Competency")
         ssm_known, ssm_deleted = gsheets.get_kobo_ids("SSM"), gsheets.get_kobo_deleted_ids("SSM")
 
+    dqa_lib, dqa_pending, dqa_known = None, {}, {}
+    if form_key == "RDQA":
+        dqa_lib = gsheets.get_dqa_library()
+        if dqa_lib.empty:
+            raise RuntimeError("The DQA question library is empty, so the submissions can't be read. Open the DQA tool page, "
+                               "import the Excel tool once, then sync again.")
+        dqa_pending = {t: [] for t in (dqa.MAIN_TAB,) + dqa.CHILD_TABS}
+        dqa_known = {t: gsheets.get_kobo_ids(t) for t in dqa.CHILD_TABS}
+
     new_records, new_subs, already, skipped_deleted, empty, seen = [], 0, 0, 0, 0, set()
     for sub in subs:
         sid = submission_id(sub)
@@ -347,6 +357,13 @@ def sync_form(form_key: str) -> dict:
                 pending["SSM"].append(ssm_row)
                 ssm_reports += 1
             new_subs += 1
+        elif form_key == "RDQA":
+            tables = dqa.submission_to_tables(sub, dqa_lib)
+            for tab in dqa.CHILD_TABS:
+                if sid not in dqa_known[tab]:                          # a retry after a partial save never duplicates
+                    dqa_pending[tab].extend(tables[tab])
+            dqa_pending[dqa.MAIN_TAB].extend(tables[dqa.MAIN_TAB])
+            new_subs += 1
         elif form_key == "COMP":
             rows = competency.submission_to_rows(sub, items, form.get("map") or {})
             if rows:
@@ -365,10 +382,15 @@ def sync_form(form_key: str) -> dict:
         gsheets.append_kobo_rows("Competency", pending["Competency"])
         gsheets.append_kobo_rows("SSM", pending["SSM"])
         gsheets.append_kobo_rows(visit_tools.MAIN_TAB, pending[visit_tools.MAIN_TAB])
+    elif form_key == "RDQA":
+        rows_added = 0
+        for tab in dqa.CHILD_TABS:                                     # the visit row goes LAST: it marks the assessment as imported
+            rows_added += gsheets.append_kobo_rows(tab, dqa_pending[tab])
+        gsheets.append_kobo_rows(dqa.MAIN_TAB, dqa_pending[dqa.MAIN_TAB])
     else:
         rows_added = gsheets.append_kobo_rows(sheet, new_records)
     res = {"fetched": len(subs), "new": new_subs, "already_in_sheet": already, "deleted_skipped": skipped_deleted}
-    if form_key in ("COMP", "TOOLS"):
+    if form_key in ("COMP", "TOOLS", "RDQA"):
         res.update(rows=rows_added, empty=empty)
     if form_key == "TOOLS":
         res.update(assessments=comp_assessments, reports=ssm_reports, comp_empty=comp_empty)

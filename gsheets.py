@@ -76,10 +76,21 @@ SHEET_COLUMNS = {
     "VisitAttendance": ["visit_ref", "facility", "visit_date", "fullname", "cadre", "email", "phone", "timestamp", "kobo_id"],
     "VisitRCA": ["visit_ref", "facility", "visit_date", "method", "section", "item", "text", "timestamp", "kobo_id", "analysis_no"],
     "VisitActions": ["visit_ref", "facility", "visit_date", "challenge", "corrective_action", "responsible_person",
-                     "timeline", "timestamp", "kobo_id", "escalate_to"],
+                     "timeline", "timestamp", "kobo_id", "escalate_to", "resources"],
     "VisitIPI": ["visit_ref", "facility", "visit_date", "ipi_indicator", "action", "evidence", "evidence_links",
                  "timestamp", "kobo_id"],
     "VisitRoutine": ["visit_ref", "facility", "visit_date", "indicator", "benchmark", "achieved", "timestamp", "kobo_id"],
+    # Data quality assessment (RDQA) tool - see dqa.py
+    "DQALibrary": ["kind", "key", "group", "text", "extra", "active"],
+    "DQAVisit": ["visit_ref", "facility", "visit_date", "district", "partner", "reporting_period", "assessor", "assessment_team",
+                 "site_team", "systems_pct", "systems_rating", "component_scores", "elements_checked", "max_abs_deviation_pct",
+                 "elements_outside_limit", "action_count", "chart_lines", "comments", "location", "timestamp", "kobo_id"],
+    "DQASystems": ["visit_ref", "facility", "visit_date", "component", "item", "question", "answer", "comment", "timestamp", "kobo_id"],
+    "DQAAvailability": ["visit_ref", "facility", "visit_date", "question", "data_element", "answer", "comment", "timestamp", "kobo_id"],
+    "DQAValidation": ["visit_ref", "facility", "visit_date", "data_element", "recount_A", "hmis106a_B", "dhis2_C", "ugemr_D", "cphl_E",
+                      "dev_106a_pct", "dev_dhis2_pct", "dev_ugemr_pct", "dev_cphl_pct", "within_limit", "comment", "timestamp", "kobo_id"],
+    "DQAChart": ["visit_ref", "facility", "visit_date", "line", "field", "value", "timestamp", "kobo_id"],
+    "DQANotes": ["visit_ref", "facility", "visit_date", "kind", "text", "timestamp", "kobo_id"],
     # Mentorship topic tools (see mentorship.py): library + what was recorded in each visit
     "TopicParts": ["topic", "part", "item_id", "group", "text", "method", "num_def", "den_def", "benchmark", "active"],
     "VisitFollowUp": ["visit_ref", "facility", "visit_date", "action", "responsible", "due_date", "status", "comment",
@@ -104,6 +115,7 @@ SHEET_COLUMNS = {
     "RoutineIndicators": ["indicator_id", "indicator", "active"],
 }
 
+DQA_TABS = ("DQAVisit", "DQASystems", "DQAAvailability", "DQAValidation", "DQAChart", "DQANotes")
 VISIT_TABS = ("VisitTools", "VisitAttendance", "VisitRCA", "VisitActions", "VisitIPI", "VisitRoutine",
               "VisitFollowUp", "VisitSystems", "VisitIndicators", "VisitRecords", "VisitSession")
 
@@ -478,7 +490,7 @@ def ensure_kobo_columns():
     """Tabs created before Kobo support lack the trailing `kobo_id` column. Add the header
     in place (existing rows are untouched). Refuses if the header was customised, rather
     than guessing."""
-    for sheet in KOBO_SHEETS + ("VisitTools", "VisitRCA", "VisitActions", "Competency"):      # tabs that gained trailing columns
+    for sheet in KOBO_SHEETS + ("VisitTools", "VisitRCA", "VisitActions", "Competency") + DQA_TABS:      # tabs that gained trailing columns
         ws = _get_or_create_ws(sheet)
         expected = SHEET_COLUMNS[sheet]
         header = _wrap_gspread_errors(ws.row_values)(1)
@@ -646,7 +658,22 @@ def save_table(sheet: str, df: pd.DataFrame):
     get_all.clear()
 
 
-def delete_visit_tools(kobo_id: str, deleted_by: str = "") -> int:
+def get_dqa_library() -> pd.DataFrame:
+    df = get_all("DQALibrary")
+    return df.drop(columns=["_row"], errors="ignore") if not df.empty else df
+
+
+def save_dqa_library(df: pd.DataFrame):
+    """Replace the whole DQA question library (kind, key, group, text, extra, active)."""
+    cols = SHEET_COLUMNS["DQALibrary"]
+    out = df.reindex(columns=cols).fillna("").astype(str)
+    ws = _get_or_create_ws("DQALibrary")
+    _wrap_gspread_errors(ws.clear)()
+    _wrap_gspread_errors(ws.update)(range_name="A1", values=[cols] + out.values.tolist())
+    get_all.clear()
+
+
+def delete_visit_tools(kobo_id: str, deleted_by: str = "", main_sheet: str = "VisitTools") -> int:
     """Delete everything one Kobo visit-tools submission put into the Sheet (all six tabs). The Kobo ID
     is remembered so the next sync doesn't bring it back. Returns the number of rows removed."""
     kid = str(kobo_id).strip()
@@ -654,7 +681,7 @@ def delete_visit_tools(kobo_id: str, deleted_by: str = "") -> int:
         return 0
     get_all.clear()
     removed = 0
-    for tab in VISIT_TABS:
+    for tab in (VISIT_TABS if main_sheet == "VisitTools" else DQA_TABS + ("VisitActions", "DQA")):
         df = get_all(tab)
         if df.empty or "kobo_id" not in df.columns:
             continue
@@ -669,7 +696,7 @@ def delete_visit_tools(kobo_id: str, deleted_by: str = "") -> int:
         _wrap_gspread_errors(ws.update)(range_name="A1", values=[cols] + keep.values.tolist())
     if removed:
         _wrap_gspread_errors(_get_or_create_ws("KoboDeleted").append_row)(
-            ["VisitTools", kid, deleted_by, datetime.now().isoformat(timespec="seconds")])
+            [main_sheet, kid, deleted_by, datetime.now().isoformat(timespec="seconds")])
     get_all.clear()
     return removed
 
