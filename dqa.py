@@ -276,12 +276,14 @@ def build_xlsform(lib_df: pd.DataFrame, facilities_df=None, form_title: str = "D
 
     fac = vt.facility_choices(facilities_df)
     s = []
-    s.append(_r("begin_group", "g_info", "Information page", appearance="field-list"))
+    # facility is outside the group so the dashboard's DQA button can pre-fill it (Enketo pre-fills top-level questions)
     if fac:
-        s += [_r("select_one facilities", "facility", "Name of site (facility)", "Start typing to search.", "yes", appearance="autocomplete"),
+        s += [_r("select_one facilities", "facility", "Name of site (facility)", "Start typing to search. Filled in automatically when opened from the dashboard.", "yes", appearance="autocomplete"),
               _r("text", "facility_other", "Facility name (not in the list)", required="yes", relevant="${facility} = '__other__'")]
     else:
-        s += [_r("text", "facility", "Name of site (facility)", required="yes")]
+        s += [_r("text", "facility", "Name of site (facility)", "Filled in automatically when opened from the dashboard.", "yes")]
+    s += [_r("text", "data_element", "Data element that prompted this assessment (optional)", "Filled in automatically when opened from the dashboard.")]
+    s.append(_r("begin_group", "g_info", "Information page", appearance="field-list"))
     s += [_r("text", "district", "District"),
           _r("text", "partner", "Partner at site"),
           _r("date", "visit_date", "Date of review", required="yes", default="today()"),

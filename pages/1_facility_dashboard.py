@@ -1090,6 +1090,8 @@ for _, row in summary.iterrows():
             # it, a second button below opens that Kobo form (facility / data element / period pre-filled).
             _kobo = {a: kobo.prefilled_link(a, facility, de_for_action, st.session_state.get("period"))
                      for a in ("DQA", "SSM", "LV")}
+            # the full DQA tool ([kobo.forms.RDQA]) takes over the DQA button when its web-form link is set
+            _kobo["DQA"] = kobo.prefilled_link("RDQA", facility, de_for_action) or _kobo["DQA"]
             _step_keys = kobo.visit_step_keys()                         # Kobo visit steps that are linked
             for _col, _act, _page in ((a1, "DQA", "pages/2_dqa_form.py"),
                                        (a2, "SSM", "pages/3_support_supervision_form.py"),
