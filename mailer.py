@@ -85,6 +85,9 @@ def send(to: list, subject: str, body: str, attachments: list, cfg: dict | None 
         main, _, sub = (mime or "application/octet-stream").partition("/")
         msg.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=_clean_header(name))
     port = int(cfg.get("port") or 587)
+    cfg = dict(cfg, username=str(cfg["username"]).strip(), password=str(cfg.get("password", "")).strip())
+    if "gmail" in str(cfg["host"]).lower():
+        cfg["password"] = re.sub(r"\s+", "", cfg["password"])          # Google shows the app password in groups of 4
     try:
         if port == 465:
             with smtplib.SMTP_SSL(cfg["host"], port, context=ssl.create_default_context(), timeout=30) as s:
@@ -97,10 +100,70 @@ def send(to: list, subject: str, body: str, attachments: list, cfg: dict | None 
                 if cfg.get("password"):
                     s.login(cfg["username"], cfg["password"])
                 s.send_message(msg)
-    except smtplib.SMTPAuthenticationError:
-        raise RuntimeError("The email server refused the username or password. Gmail needs an App Password (not your normal password).")
+    except smtplib.SMTPAuthenticationError as e:
+        detail = (e.smtp_error.decode("utf-8", "ignore") if isinstance(e.smtp_error, bytes) else str(e.smtp_error))[:160]
+        raise RuntimeError(f"The email server refused the username or password (server said: {e.smtp_code} {detail}). "
+                           + ("Microsoft 365 / Outlook: the mailbox must have 'Authenticated SMTP' enabled by your administrator, and if the account "
+                              "uses multi-factor sign-in you need an app password. Microsoft is also switching off basic SMTP sign-in."
+                              if any(x in str(cfg["host"]).lower() for x in ("office365", "outlook", "hotmail", "live.com"))
+                              else "Gmail needs an App Password (not your normal password)."))
+    except smtplib.SMTPServerDisconnected as e:
+        host = str(cfg["host"]).lower()
+        ms = any(x in host for x in ("office365", "outlook", "hotmail", "live.com"))
+        raise RuntimeError(
+            f"The email server hung up before the message was sent ({e}). Server {cfg['host']}, port {port}. "
+            + ("Microsoft 365 usually does this when SMTP AUTH is switched off for the mailbox or the whole organisation "
+               "(Exchange admin: Users > Active users > the mailbox > Mail > Manage email apps > tick 'Authenticated SMTP'; "
+               "also check the organisation-wide SMTP AUTH setting). Host must be smtp.office365.com, port 587, starttls = true, "
+               "and the username must be the full mailbox address. If your admin will not enable it, use a dedicated Gmail account with an App Password instead."
+               if ms else
+               "Check the host and port match: 587 needs starttls = true, 465 is SSL. If both are right, the provider is refusing the sign-in method; "
+               "try the other port."))
     except (smtplib.SMTPException, OSError) as e:
-        raise RuntimeError(f"Couldn't send the email: {e}")
+        raise RuntimeError(f"Couldn't send the email: {e} (server {cfg['host']}, port {port})")
+
+
+def diagnose(cfg=None) -> list:
+    """Step-by-step connection test (no email is sent). Returns lines to show an admin."""
+    import socket
+    cfg = cfg or config()
+    host, port = str(cfg["host"]).strip(), int(cfg.get("port") or 587)
+    out = [f"Settings in use: host={host}, port={port}, starttls={cfg.get('starttls', True)}, username={cfg.get('username')}"]
+    if "gmail" in host.lower() and not str(cfg.get("username", "")).lower().endswith(("@gmail.com", "@googlemail.com")):
+        out.append("⚠ Host is Gmail but the username isn't a gmail address (a Google Workspace address is fine if it is a Google account).")
+    if port == 465 and cfg.get("starttls") in (True, "true"):
+        out.append("ℹ Port 465 uses SSL; starttls is ignored.")
+    try:
+        socket.create_connection((host, port), timeout=15).close()
+        out.append("✅ 1. Reached the server.")
+    except OSError as e:
+        out.append(f"❌ 1. Could not reach {host}:{port} ({e}). The app's hosting may block outgoing email on this port, or the host name is wrong. Try the other port (587 <-> 465).")
+        return out
+    try:
+        if port == 465:
+            s = smtplib.SMTP_SSL(host, port, context=ssl.create_default_context(), timeout=20)
+        else:
+            s = smtplib.SMTP(host, port, timeout=20); s.ehlo()
+            if cfg.get("starttls", True) not in (False, "false", "no"):
+                s.starttls(context=ssl.create_default_context()); s.ehlo()
+        out.append("✅ 2. Secure connection set up.")
+    except Exception as e:
+        out.append(f"❌ 2. Secure connection failed: {e}. Port and starttls don't match: use port 587 with starttls = true, or port 465.")
+        return out
+    try:
+        pw = str(cfg.get("password", "")).strip()
+        if "gmail" in host.lower():
+            pw = re.sub(r"\s+", "", pw)
+        s.login(str(cfg["username"]).strip(), pw)
+        out.append("✅ 3. Sign-in accepted. Sending should work.")
+    except smtplib.SMTPAuthenticationError as e:
+        out.append(f"❌ 3. Sign-in refused ({e.smtp_code}). For Gmail use a 16-character App Password and the full address.")
+    except Exception as e:
+        out.append(f"❌ 3. Server closed the connection at sign-in: {e}.")
+    finally:
+        try: s.quit()
+        except Exception: pass
+    return out
 
 
 def panel(key: str, attachments: list, default_subject: str, default_body: str, report_name: str):
@@ -159,6 +222,9 @@ def panel(key: str, attachments: list, default_subject: str, default_body: str, 
                 except RuntimeError:
                     pass
         if role == "admin":
+            if st.button("🔧 Test email connection (sends nothing)", key=f"{key}_diag"):
+                for line in diagnose():
+                    st.write(line)
             st.markdown("**Supervisors list** (admin)")
             base = gsheets.get_recipients()
             if base.empty:
