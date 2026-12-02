@@ -87,7 +87,7 @@ def send(to: list, subject: str, body: str, attachments: list, cfg: dict | None 
     port = int(cfg.get("port") or 587)
     cfg = dict(cfg, username=str(cfg["username"]).strip(), password=str(cfg.get("password", "")).strip())
     if "gmail" in str(cfg["host"]).lower():
-        cfg["password"] = re.sub(r"\s+", "", cfg["password"])          # Google shows the app password in groups of 4
+        cfg["password"] = re.sub(r"[^A-Za-z0-9]", "", cfg["password"])          # Google shows the app password in groups of 4
     try:
         if port == 465:
             with smtplib.SMTP_SSL(cfg["host"], port, context=ssl.create_default_context(), timeout=30) as s:
@@ -153,7 +153,7 @@ def diagnose(cfg=None) -> list:
     try:
         pw = str(cfg.get("password", "")).strip()
         if "gmail" in host.lower():
-            pw = re.sub(r"\s+", "", pw)
+            pw = re.sub(r"[^A-Za-z0-9]", "", pw)
         s.login(str(cfg["username"]).strip(), pw)
         out.append("✅ 3. Sign-in accepted. Sending should work.")
     except smtplib.SMTPAuthenticationError as e:
