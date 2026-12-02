@@ -52,7 +52,10 @@ with t1:
         vs = rp.visits_for(D, fac)
         labels = {rp.visit_label(r): r["visit_ref"] for _, r in vs.iterrows()}
         pick = st.selectbox("Visit", list(labels), key="rp_visit")
-        rep = rp.facility_visit(D, labels[pick])
+        _same_day = st.checkbox("List everyone from teams that visited this facility on the same day", value=True, key="rp_same_day",
+                                help="When two teams use the link for the same facility on the same day, each submission is its own visit. "
+                                     "This lists all the people from both teams in this report.")
+        rep = rp.facility_visit(D, labels[pick], same_day_teams=_same_day)
         st.subheader(f"{rep['facility']} - {rep['date']}")
         st.write(rep["summary"])
         m = st.columns(4)
@@ -64,13 +67,13 @@ with t1:
         m[3].metric("Support supervision score", f"{rep['ssm_score']:.0f}%" if rep["ssm_score"] is not None else "-")
         st.download_button("⬇️ Download Word report", rp.docx_facility_report(rep),
                            file_name=f"visit_report_{rep['facility']}_{rep['date']}.docx".replace(" ", "_"), mime=DOCX, type="primary")
-        for title, key in [("Scores by topic", "session"), ("Health worker competency", "competency"),
+        for title, key in [("Visit team", "team"), ("Scores by topic", "session"), ("Health worker competency", "competency"),
                            ("Competencies most often not yet met", "gaps"), ("Facility systems gaps", "systems_gaps"),
                            ("Data verification", "indicators"), ("Root cause analysis", "rca"), ("Action plan agreed", "actions"),
                            ("Follow-up of previous actions", "followup"), ("Previous action plan - status now", "previous_plan"),
                            ("IPI milestone mapping", "ipi"), ("Routine indicators", "routine"), ("Attendance", "attendance")]:
             df = rep[key]
-            with st.expander(f"{title} ({len(df)})", expanded=key in ("competency", "actions")):
+            with st.expander(f"{title} ({len(df)})", expanded=key in ("team", "competency", "actions")):
                 if key == "previous_plan" and df.empty:
                     st.caption("No previous action plan for this facility.")
                 else:

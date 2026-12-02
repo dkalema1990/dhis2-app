@@ -12,6 +12,7 @@ competency, action and published-performance tabs and turns them into
 The functions take plain DataFrames (see `load`) so they can be tested without Streamlit.
 """
 import io
+import re
 from datetime import date
 
 import pandas as pd
@@ -259,7 +260,60 @@ def visit_label(r) -> str:
     return f"{str(r.get('visit_date', ''))[:10]} - {r.get('visit_ref', '')}"
 
 
-def facility_visit(d: dict, visit_ref: str, today: date | None = None) -> dict:
+def _split_names(v) -> list:
+    return [n.strip() for n in re.split(r"[,;\n/]|\s+and\s+|\s+&\s+", str(v or "")) if n.strip() and n.strip().lower() not in ("nan", "none", "-")]
+
+
+def visit_team(d: dict, visit_ref: str, same_day: bool = True) -> dict:
+    """Everyone who conducted the visit. When two teams used the link for the same facility on the same day each
+    submission is its own visit; with `same_day` their people are listed together.
+    -> {'team': DataFrame(Name, Role, Visit ref), 'refs': [visit refs counted]}"""
+    tools = _df(d.get("tools"))
+    m = tools[tools["visit_ref"].astype(str) == str(visit_ref)]
+    if m.empty:
+        return {"team": pd.DataFrame(columns=["Name", "Role", "Visit ref"]), "refs": []}
+    h = m.iloc[0]
+    rows = m
+    if same_day:
+        same = tools[(tools["facility"].map(_key) == _key(h["facility"])) &
+                     (tools["visit_date"].astype(str).str[:10] == str(h["visit_date"])[:10])]
+        rows = same if not same.empty else m
+    c = _df(d.get("comp"))
+    people = {}                                            # lowercase name -> [name, roles, refs]
+
+    def add(name, role, ref):
+        e = people.setdefault(name.lower(), [name, [], []])
+        if role not in e[1]:
+            e[1].append(role)
+        if ref not in e[2]:
+            e[2].append(ref)
+    for _, t in rows.iterrows():
+        ref = str(t["visit_ref"])
+        for n in _split_names(t.get("lead_mentor")):
+            add(n, "Lead mentor", ref)
+        for n in _split_names(t.get("co_mentor")):
+            add(n, "Co-mentor", ref)
+        for n in _split_names(t.get("assessor")):
+            add(n, "Recorded the visit", ref)
+        if not c.empty and "assessor" in c.columns:
+            for n in {x for v in c[c["visit_ref"].astype(str) == ref]["assessor"] for x in _split_names(v)}:
+                add(n, "Competency assessor", ref)
+    # the same person typed differently ("Daniel", "D", "Daniel K") is listed once, under the longest spelling
+    def _same(short, long_):
+        a, b = short.lower().split(), long_.lower().split()
+        return a != b and len(a) <= len(b) and all(x and y.startswith(x) for x, y in zip(a, b))
+    merged = {}
+    for key, (n, roles, refs) in sorted(people.items(), key=lambda kv: -len(kv[0])):
+        host = next((k for k, v in merged.items() if _same(n, v[0])), None)
+        e = merged.setdefault(host or key, [n, [], []])
+        e[1] += [x for x in roles if x not in e[1]]
+        e[2] += [x for x in refs if x not in e[2]]
+    team = pd.DataFrame([{"Name": n, "Role": ", ".join(r), "Visit ref": ", ".join(f)} for n, r, f in merged.values()],
+                        columns=["Name", "Role", "Visit ref"]).sort_values(["Visit ref", "Name"]).reset_index(drop=True)
+    return {"team": team, "refs": [str(x) for x in rows["visit_ref"]]}
+
+
+def facility_visit(d: dict, visit_ref: str, today: date | None = None, same_day_teams: bool = True) -> dict:
     """Everything recorded for one visit, ready to show or write to Word."""
     tools = _df(d.get("tools"))
     m = tools[tools["visit_ref"].astype(str) == str(visit_ref)] if not tools.empty else tools
@@ -268,6 +322,8 @@ def facility_visit(d: dict, visit_ref: str, today: date | None = None) -> dict:
     h = m.iloc[0].to_dict()
     fac, vdate = str(h.get("facility", "")), str(h.get("visit_date", ""))[:10]
     rep = {"ref": str(visit_ref), "facility": fac, "date": vdate, "header": h}
+    vt_ = visit_team(d, visit_ref, same_day_teams)
+    rep["team"], rep["team_refs"] = vt_["team"], vt_["refs"]
 
     att = _for_visit(d.get("att"), visit_ref)
     rep["attendance"] = pd.DataFrame({"Name": att.get("fullname"), "Cadre": att.get("cadre"), "Phone": att.get("phone")}) if not att.empty else pd.DataFrame(columns=["Name", "Cadre", "Phone"])
@@ -352,8 +408,14 @@ def facility_visit(d: dict, visit_ref: str, today: date | None = None) -> dict:
     # headline
     parts = []
     n_att = len(rep["attendance"]) or h.get("attendee_count", "")
-    who = f"{h.get('assessor', '').strip() or 'The team'}"
-    parts.append(f"{who} visited {fac} on {vdate}" + (f" ({h.get('visit_type')})" if h.get("visit_type") else "") + (f"; {n_att} attended." if str(n_att) not in ("", "0") else "."))
+    if len(rep["team"]):
+        nteams = len(rep["team_refs"])
+        parts.append(f"The visit to {fac} on {vdate} was conducted by {', '.join(rep['team']['Name'])}"
+                     + (f" ({nteams} teams)" if nteams > 1 else "") + (f" ({h.get('visit_type')})" if h.get("visit_type") else "")
+                     + (f"; {len(rep['attendance']) or h.get('attendee_count', '')} attended." if str(len(rep["attendance"]) or h.get("attendee_count", "")) not in ("", "0") else "."))
+    else:
+        who = f"{h.get('assessor', '').strip() or 'The team'}"
+        parts.append(f"{who} visited {fac} on {vdate}" + (f" ({h.get('visit_type')})" if h.get("visit_type") else "") + (f"; {n_att} attended." if str(n_att) not in ("", "0") else "."))
     if rep["competency_avg"] is not None:
         nw = rep["competency"]["Health worker"].nunique()
         parts.append(f"{nw} health worker(s) were assessed across {rep['competency']['Topic'].nunique()} topic(s); the average competency score was "
@@ -493,6 +555,11 @@ def docx_facility_report(rep: dict) -> bytes:
             _shade(cells[j * 2], "F2F2F2")
             cells[j * 2 + 1].text = str(v)
     doc.add_paragraph()
+
+    doc.add_heading("Visit team", 1)
+    if len(rep["team_refs"]) > 1:
+        doc.add_paragraph(f"{len(rep['team_refs'])} teams visited this facility on {rep['date']}; everyone is listed.")
+    _add_table(doc, rep["team"])
 
     doc.add_heading("Summary", 1)
     doc.add_paragraph(rep["summary"])

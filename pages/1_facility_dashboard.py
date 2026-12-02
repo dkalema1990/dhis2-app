@@ -557,26 +557,40 @@ else:
                             else r["name"], axis=1)
                         ou_display_sel = st.multiselect(
                             "Org units (select one or more)", ou_df["display"].tolist(),
-                            default=ou_df["display"].tolist() if _use_saved else ou_df["display"].tolist()[:10],
+                            default=(ou_df["display"].tolist() if _use_saved else
+                                     (ou_df[ou_df["id"].isin(_saved_fac["org_unit_id"].astype(str))]["display"].tolist()
+                                      if not _saved_fac.empty else ou_df["display"].tolist()[:10])),
                             key=f"ou_sel_{'saved' if _use_saved else '-'.join(map(str, ou_levels))}"
                         )
                         ou_ids = ou_df[ou_df["display"].isin(ou_display_sel)]["id"].tolist()
-                        sv1, sv2 = st.columns(2)
-                        if sv1.button("💾 Save the selected facilities as my list", disabled=not (can_act and ou_ids),
-                                      key="save_my_fac", help="Next time the list loads from here instead of DHIS2."):
-                            _pick = ou_df[ou_df["id"].isin(ou_ids)]
+                        sv1, sv2, sv3 = st.columns(3)
+                        _me = st.session_state["user"]["display_name"]
+
+                        def _rows(pick):
+                            return pd.DataFrame({
+                                "org_unit_id": pick["id"].astype(str), "name": pick["name"],
+                                "parent": [p["name"] if isinstance(p, dict) else "" for p in pick["parent"]],
+                                "level": pick["level"] if "level" in pick.columns else ""})
+                        _pick = ou_df[ou_df["id"].isin(ou_ids)]
+                        if sv1.button("➕ Add the selected to my list", disabled=not (can_act and ou_ids), key="add_my_fac",
+                                      help="Keeps the facilities already saved and adds these."):
                             try:
-                                gsheets.save_my_facilities(pd.DataFrame({
-                                    "org_unit_id": _pick["id"], "name": _pick["name"],
-                                    "parent": [p["name"] if isinstance(p, dict) else "" for p in _pick["parent"]],
-                                    "level": _pick["level"]}), st.session_state["user"]["display_name"])
-                                st.success(f"Saved {len(_pick)} facilities. They will load from your list from now on.")
+                                _merged = pd.concat([_saved_fac[["org_unit_id", "name", "parent", "level"]] if not _saved_fac.empty else None,
+                                                     _rows(_pick)], ignore_index=True).drop_duplicates("org_unit_id", keep="last")
+                                gsheets.save_my_facilities(_merged, _me)
+                                st.success(f"My list now has {len(_merged)} facilities ({len(_merged) - len(_saved_fac)} added).")
                             except RuntimeError as e:
                                 st.error(f"Couldn't save the list: {e}")
-                        if _use_saved and sv2.button("🗑️ Forget my saved list", disabled=not can_act, key="forget_my_fac"):
+                        if sv2.button("💾 Save exactly the selected as my list", disabled=not (can_act and ou_ids),
+                                      key="save_my_fac", help="Replaces the saved list - use this to remove facilities too."):
                             try:
-                                gsheets.save_my_facilities(pd.DataFrame(columns=["org_unit_id", "name", "parent", "level"]),
-                                                           st.session_state["user"]["display_name"])
+                                gsheets.save_my_facilities(_rows(_pick), _me)
+                                st.success(f"Saved {len(_pick)} facilities as your list.")
+                            except RuntimeError as e:
+                                st.error(f"Couldn't save the list: {e}")
+                        if _use_saved and sv3.button("🗑️ Forget my saved list", disabled=not can_act, key="forget_my_fac"):
+                            try:
+                                gsheets.save_my_facilities(pd.DataFrame(columns=["org_unit_id", "name", "parent", "level"]), _me)
                                 st.rerun()
                             except RuntimeError as e:
                                 st.error(f"Couldn't clear the list: {e}")
