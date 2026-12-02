@@ -468,47 +468,182 @@ def to_excel(sheets: dict, title: str = "") -> bytes:
 # ---------------------------------------------------------------------
 # Word (facility visit report)
 # ---------------------------------------------------------------------
+NAVY, BLUE, LIGHT_BLUE, BAND, LINE, GREY = "1F3A5F", "2F6DB5", "8FB4DE", "F3F6FA", "D5DCE8", "6B7280"
+CHIP = {"Green": ("E3F1DF", "2E7D32"), "Amber": ("FFF1CC", "9A6700"), "Red": ("FBE3E3", "B42318")}
+STATUS_CHIP = {"done": "Green", "partially done": "Amber", "not done": "Red", "not yet reviewed": None}
+PAGE_W_CM = 17.0
+
+
+def _hex(rgb: str):
+    from docx.shared import RGBColor
+    return RGBColor.from_string(rgb)
+
+
 def _shade(cell, hex_):
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     tcPr = cell._tc.get_or_add_tcPr()
+    for old in tcPr.findall(qn("w:shd")):
+        tcPr.remove(old)
     sh = OxmlElement("w:shd")
     sh.set(qn("w:val"), "clear"); sh.set(qn("w:color"), "auto"); sh.set(qn("w:fill"), hex_)
     tcPr.append(sh)
 
 
+def _table_style(table, borders="horizontal", pad=(60, 60, 90, 90), widths_cm=None):
+    """Light grid, cell padding, fixed widths."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm
+    tbl = table._tbl
+    pr = tbl.tblPr
+    for tag in ("w:tblBorders", "w:tblCellMar", "w:tblLayout"):
+        for old in pr.findall(qn(tag)):
+            pr.remove(old)
+    b = OxmlElement("w:tblBorders")
+    sides = ("top", "bottom", "insideH") if borders == "horizontal" else ("top", "left", "bottom", "right", "insideH", "insideV")
+    for s in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        e = OxmlElement(f"w:{s}")
+        if s in sides:
+            e.set(qn("w:val"), "single"); e.set(qn("w:sz"), "4"); e.set(qn("w:color"), LINE)
+        else:
+            e.set(qn("w:val"), "nil")
+        b.append(e)
+    pr.append(b)
+    m = OxmlElement("w:tblCellMar")
+    for side, v in zip(("top", "bottom", "left", "right"), pad):
+        e = OxmlElement(f"w:{side}"); e.set(qn("w:w"), str(v)); e.set(qn("w:type"), "dxa"); m.append(e)
+    pr.append(m)
+    lay = OxmlElement("w:tblLayout"); lay.set(qn("w:type"), "fixed"); pr.append(lay)
+    table.autofit = False
+    if widths_cm:
+        for col, w in zip(table.columns, widths_cm):          # the grid (LibreOffice / Google Docs) ...
+            col.width = Cm(w)
+        for row in table.rows:                                  # ... and the cells (Word)
+            for c, w in zip(row.cells, widths_cm):
+                c.width = Cm(w)
+
+
+def _row_flags(row, header=False):
+    from docx.oxml import OxmlElement
+    trPr = row._tr.get_or_add_trPr()
+    cs = OxmlElement("w:cantSplit"); trPr.append(cs)
+    if header:
+        th = OxmlElement("w:tblHeader"); trPr.append(th)
+
+
+def _bottom_rule(paragraph, color=BLUE, sz="8"):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    pPr = paragraph._p.get_or_add_pPr()
+    pb = OxmlElement("w:pBdr")
+    e = OxmlElement("w:bottom"); e.set(qn("w:val"), "single"); e.set(qn("w:sz"), sz); e.set(qn("w:space"), "2"); e.set(qn("w:color"), color)
+    pb.append(e); pPr.append(pb)
+
+
+def _run(p, text, size=10, bold=False, color=None, italic=False):
+    from docx.shared import Pt
+    r_ = p.add_run(text); r_.font.size = Pt(size); r_.bold = bold; r_.italic = italic
+    if color:
+        r_.font.color.rgb = _hex(color)
+    return r_
+
+
+def _para(doc_or_cell, before=0, after=4, keep_next=False):
+    from docx.shared import Pt
+    p = doc_or_cell.add_paragraph()
+    p.paragraph_format.space_before = Pt(before); p.paragraph_format.space_after = Pt(after)
+    p.paragraph_format.keep_with_next = keep_next
+    return p
+
+
+def _heading(doc, text, level=1):
+    p = _para(doc, before=16 if level == 1 else 8, after=5, keep_next=True)
+    _run(p, text, size=13.5 if level == 1 else 11, bold=True, color=NAVY if level == 1 else BLUE)
+    if level == 1:
+        _bottom_rule(p)
+    return p
+
+
+def _text(doc, text, italic=False, color=None, size=10, after=4):
+    p = _para(doc, after=after)
+    _run(p, text, size=size, italic=italic, color=color)
+    return p
+
+
+def _fmt(v) -> str:
+    if v is None or (isinstance(v, float) and v != v):
+        return ""
+    if isinstance(v, float):
+        return f"{v:.0f}" if v.is_integer() else f"{v:.1f}"
+    return str(v)
+
+
+def _widths(df, total=PAGE_W_CM, min_w=1.6):
+    """Column widths in cm, in proportion to how much text each column holds (long text gets the room)."""
+    w = []
+    for c in df.columns:
+        lens = sorted([len(str(c))] + [len(_fmt(v)) for v in df[c].head(40)])
+        typical = sum(lens[-5:]) / len(lens[-5:])
+        w.append(max(7.0, len(str(c)) * 1.15 + 2, min(typical, 70.0)))
+    s = sum(w)
+    out = [max(min_w, total * x / s) for x in w]
+    k = total / sum(out)
+    return [x * k for x in out]
+
+
 def _add_table(doc, df: pd.DataFrame, max_rows: int = 60):
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Pt
     if df is None or df.empty:
-        p = doc.add_paragraph("Nothing recorded.")
-        p.runs[0].italic = True
+        _text(doc, "Nothing recorded.", italic=True, color=GREY)
         return
+    more = len(df) - max_rows
     df = df.head(max_rows)
+    widths = _widths(df)
     t = doc.add_table(rows=1, cols=len(df.columns))
-    t.style = "Table Grid"
+    _table_style(t, widths_cm=widths)
     for i, c in enumerate(df.columns):
         cell = t.rows[0].cells[i]
         cell.text = ""
-        r = cell.paragraphs[0].add_run(str(c)); r.bold = True; r.font.size = Pt(9)
-        _shade(cell, "D9E2F3")
-    for _, row in df.iterrows():
+        cell.paragraphs[0].paragraph_format.space_after = Pt(0)
+        _run(cell.paragraphs[0], str(c), size=8.5, bold=True, color="FFFFFF")
+        _shade(cell, NAVY)
+    _row_flags(t.rows[0], header=True)
+    numeric = [pd.api.types.is_numeric_dtype(df[c]) or str(c).endswith("%") or str(c) in ("Gaps", "Items scored") for c in df.columns]
+    for n, (_, row) in enumerate(df.iterrows()):
         cells = t.add_row().cells
+        _row_flags(t.rows[-1])
         for i, v in enumerate(row):
-            txt = "" if v is None or (isinstance(v, float) and v != v) else (f"{v:.0f}" if isinstance(v, float) and float(v).is_integer() else (f"{v:.1f}" if isinstance(v, float) else str(v)))
+            txt = _fmt(v)
             cells[i].text = ""
-            cells[i].paragraphs[0].add_run(txt).font.size = Pt(9)
-            if txt in RATING_COLOURS:
-                _shade(cells[i], RATING_COLOURS[txt])
-    doc.add_paragraph()
+            p = cells[i].paragraphs[0]
+            p.paragraph_format.space_after = Pt(0)
+            chip = CHIP.get(txt) or (CHIP.get(STATUS_CHIP.get(txt.lower())) if STATUS_CHIP.get(txt.lower()) else None)
+            if chip:
+                _run(p, txt, size=9, bold=True, color=chip[1]); _shade(cells[i], chip[0])
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            else:
+                _run(p, txt, size=9)
+                if numeric[i]:
+                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                if n % 2:
+                    _shade(cells[i], BAND)
+            if chip is None and n % 2 == 0:
+                pass
+    _table_style(t, widths_cm=widths)                           # re-apply to the rows added above
+    if more > 0:
+        _text(doc, f"... and {more} more row(s) - see the app or the Excel download.", italic=True, color=GREY, size=9)
+    _para(doc, after=2)
 
 
 def _chart_png(rep: dict):
-    """Competency vs systems % by topic, as a PNG for the Word report (None if there's nothing to plot)."""
+    """Competency and systems % by topic, drawn over green/amber/red bands. None if there is nothing to plot."""
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-    except ImportError:                      # chart is optional: the report still works without it
+    except ImportError:                      # the chart is optional: the report still works without it
         return None
     comp_df, ses = rep["competency"], rep["session"]
     topics = list(dict.fromkeys(list(comp_df["Topic"]) + list(ses["Topic"])))
@@ -516,28 +651,68 @@ def _chart_png(rep: dict):
         return None
     cv = comp_df.groupby("Topic")["Score %"].mean() if not comp_df.empty else pd.Series(dtype=float)
     sv = ses.groupby("Topic")["Systems %"].mean() if not ses.empty else pd.Series(dtype=float)
-    fig, ax = plt.subplots(figsize=(7, max(2.2, 0.55 * len(topics) + 1)))
-    y = range(len(topics))
-    ax.barh([i + 0.2 for i in y], [cv.get(t, 0) or 0 for t in topics], height=0.38, color="#1F4E79", label="Health worker competency")
-    ax.barh([i - 0.2 for i in y], [sv.get(t, 0) or 0 for t in topics], height=0.38, color="#7FA8D1", label="Facility systems")
-    ax.axvline(85, color="#2E7D32", ls="--", lw=1); ax.axvline(70, color="#C62828", ls="--", lw=1)
-    ax.set_yticks(list(y)); ax.set_yticklabels(topics, fontsize=8); ax.set_xlim(0, 100); ax.invert_yaxis()
-    ax.set_xlabel("Score %  (green line 85, red line 70)", fontsize=8); ax.legend(fontsize=7, loc="lower right")
-    for s in ("top", "right"):
+    fig, ax = plt.subplots(figsize=(7.2, max(2.0, 0.62 * len(topics) + 1.1)))
+    ax.axvspan(0, 70, color="#FBE3E3", alpha=.55, lw=0); ax.axvspan(70, 85, color="#FFF1CC", alpha=.6, lw=0); ax.axvspan(85, 100, color="#E3F1DF", alpha=.7, lw=0)
+    y = list(range(len(topics)))
+    for off, ser, col, lab in ((-0.19, cv, "#1F3A5F", "Health worker competency"), (0.19, sv, "#6FA3D8", "Facility systems")):
+        vals = [ser.get(t) for t in topics]
+        ax.barh([i + off for i in y], [0 if v is None or v != v else v for v in vals], height=0.34, color=col, label=lab)
+        for i, v in zip(y, vals):
+            if v is not None and v == v:
+                ax.text(min(v + 1.2, 97), i + off, f"{v:.0f}%", va="center", fontsize=7.5, color="#1f2937")
+    ax.set_yticks(y); ax.set_yticklabels(topics, fontsize=8.5); ax.set_xlim(0, 100); ax.invert_yaxis()
+    ax.set_xticks([0, 25, 50, 70, 85, 100]); ax.tick_params(axis="x", labelsize=8, length=0); ax.tick_params(axis="y", length=0)
+    ax.legend(fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2, frameon=False)
+    for s in ("top", "right", "left", "bottom"):
         ax.spines[s].set_visible(False)
-    buf = io.BytesIO(); fig.tight_layout(); fig.savefig(buf, format="png", dpi=160); plt.close(fig)
+    buf = io.BytesIO(); fig.tight_layout(); fig.savefig(buf, format="png", dpi=200); plt.close(fig)
     buf.seek(0)
     return buf
 
 
+def _field(paragraph, code, size=8.5, color=GREY):
+    """A Word field (PAGE / NUMPAGES), each part in its own run so the size and colour apply to the number."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    def part(build):
+        run = _run(paragraph, "", size=size, color=color)
+        run._r.append(build())
+    def fld(kind):
+        def f():
+            e = OxmlElement("w:fldChar"); e.set(qn("w:fldCharType"), kind); return e
+        return f
+    def instr():
+        e = OxmlElement("w:instrText"); e.set(qn("xml:space"), "preserve"); e.text = f" {code} "; return e
+    def txt():
+        e = OxmlElement("w:t"); e.text = "1"; return e
+    for b in (fld("begin"), instr, fld("separate"), txt, fld("end")):
+        part(b)
+
+
 def _new_doc():
     from docx import Document
-    from docx.shared import Inches, Pt
+    from docx.shared import Cm, Pt
     doc = Document()
     sec = doc.sections[0]
-    sec.left_margin = sec.right_margin = Inches(0.8)
-    doc.styles["Normal"].font.name = "Calibri"; doc.styles["Normal"].font.size = Pt(10.5)
+    sec.page_width, sec.page_height = Cm(21.0), Cm(29.7)
+    sec.left_margin = sec.right_margin = Cm(2.0)
+    sec.top_margin, sec.bottom_margin = Cm(2.0), Cm(1.8)
+    st = doc.styles["Normal"]
+    st.font.name = "Calibri"; st.font.size = Pt(10)
+    st.element.rPr.rFonts.set("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}eastAsia", "Calibri")
     return doc
+
+
+def _header_footer(doc, label: str):
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    sec = doc.sections[0]
+    hp = sec.header.paragraphs[0]; hp.text = ""
+    _run(hp, label, size=8.5, color=GREY); _bottom_rule(hp, LINE, "4")
+    fp = sec.footer.paragraphs[0]; fp.text = ""; fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    _run(fp, f"Generated {date.today():%d %B %Y}   ·   Page ", size=8.5, color=GREY)
+    _field(fp, "PAGE")
+    _run(fp, " of ", size=8.5, color=GREY)
+    _field(fp, "NUMPAGES")
 
 
 def docx_facility_report(rep: dict) -> bytes:
@@ -547,6 +722,8 @@ def docx_facility_report(rep: dict) -> bytes:
 def docx_facility_reports(reps: list) -> bytes:
     """One Word file with a report per facility visit, each starting on a new page."""
     doc = _new_doc()
+    _header_footer(doc, "Facility mentorship / support supervision visit report" if len(reps) == 1
+                   else f"Facility visit reports ({len(reps)})")
     for i, rep in enumerate(reps):
         if i:
             doc.add_page_break()
@@ -555,78 +732,161 @@ def docx_facility_reports(reps: list) -> bytes:
     return buf.getvalue()
 
 
-def _write_report(doc, rep: dict):
-    from docx.shared import Inches, Pt
-    h = rep["header"]
-    doc.add_heading("Facility Mentorship / Support Supervision Visit Report", 0)
-    doc.add_heading(rep["facility"], 1)
+def _banner(doc, rep):
+    t = doc.add_table(rows=1, cols=1)
+    _table_style(t, borders="none", pad=(200, 200, 260, 260), widths_cm=[PAGE_W_CM])
+    c = t.rows[0].cells[0]; _shade(c, NAVY); c.text = ""
+    p = c.paragraphs[0]; p.paragraph_format.space_after = 0
+    _run(p, "FACILITY VISIT REPORT", size=9, bold=True, color=LIGHT_BLUE)
+    p = c.add_paragraph(); p.paragraph_format.space_after = 0
+    _run(p, rep["facility"], size=21, bold=True, color="FFFFFF")
+    p = c.add_paragraph(); p.paragraph_format.space_before = 0
+    bits = [rep["date"], rep["header"].get("visit_type", ""), "Ref " + rep["ref"]]
+    _run(p, "   ·   ".join(b for b in bits if b), size=10, color="DCE6F5")
+    _para(doc, after=6)
 
+
+def _kpis(doc, rep):
+    sy = rep["session"]["Systems %"].mean() if not rep["session"].empty and rep["session"]["Systems %"].notna().any() else None
+    tiles = [("Health worker competency", rep["competency_avg"], "%", True),
+             ("Facility systems readiness", sy, "%", True),
+             ("Support supervision score", rep["ssm_score"], "%", True),
+             ("Actions agreed", len(rep["actions"]), "", False)]
+    t = doc.add_table(rows=1, cols=4)
+    _table_style(t, borders="none", pad=(110, 110, 120, 120), widths_cm=[PAGE_W_CM / 4] * 4)
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    for cell, (label, val, unit, rated) in zip(t.rows[0].cells, tiles):
+        has = val is not None and val == val
+        rt = mentorship.rating(val) if (rated and has) else ""
+        bg, fg = CHIP.get(rt, (BAND, NAVY))
+        _shade(cell, bg); cell.text = ""
+        p = cell.paragraphs[0]; p.alignment = WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_after = 0
+        _run(p, label.upper(), size=7, bold=True, color=GREY)
+        p = cell.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_after = 0
+        _run(p, (f"{val:.0f}{unit}" if has else "-"), size=22, bold=True, color=fg)
+        p = cell.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_after = 0
+        _run(p, rt or " ", size=8.5, bold=True, color=fg)
+    # white gaps between tiles
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    for cell in t.rows[0].cells:
+        tcPr = cell._tc.get_or_add_tcPr(); b = OxmlElement("w:tcBorders")
+        for s in ("left", "right"):
+            e = OxmlElement(f"w:{s}"); e.set(qn("w:val"), "single"); e.set(qn("w:sz"), "24"); e.set(qn("w:color"), "FFFFFF"); b.append(e)
+        tcPr.append(b)
+    _para(doc, after=2)
+
+
+def _key_findings(rep) -> list:
+    out = []
+    c = rep["competency"]
+    if not c.empty and c["Score %"].notna().any():
+        by_topic = c.groupby("Topic")["Score %"].mean().sort_values()
+        low = int((c["Score %"] < 70).sum())
+        out.append(f"Lowest competency: {by_topic.index[0]} ({by_topic.iloc[0]:.0f}%)"
+                   + (f"; {low} of {len(c)} health worker assessment(s) are Red (below 70%)." if low else "; no health worker is Red."))
+    s = rep["session"]
+    if not s.empty and s["Systems %"].notna().any():
+        w = s.sort_values("Systems %").iloc[0]
+        out.append(f"Weakest facility systems: {w['Topic']} ({w['Systems %']:.0f}%); {len(rep['systems_gaps'])} standard(s) not or only partly met.")
+    ind = rep["indicators"]
+    if not ind.empty and "Met" in ind.columns:
+        miss = ind[ind["Met"].astype(str).str.lower() == "no"]
+        if len(miss):
+            out.append(f"{len(miss)} of {len(ind)} data-verification indicator(s) did not meet the benchmark.")
+    if len(rep["actions"]):
+        out.append(f"{len(rep['actions'])} action(s) were agreed with the facility.")
+    pp = rep["previous_plan"]
+    if not pp.empty:
+        op = int((pp["Status now"].astype(str).str.lower() != DONE).sum())
+        out.append(f"{op} of {len(pp)} action(s) from the previous visit ({rep['previous_date']}) are still open.")
+    return out
+
+
+def _write_report(doc, rep: dict):
+    h = rep["header"]
+    _banner(doc, rep)
+    _kpis(doc, rep)
+
+    _heading(doc, "Summary")
+    _text(doc, rep["summary"])
+    kf = _key_findings(rep)
+    if kf:
+        _text(doc, "Key findings", color=NAVY, size=10, after=2).runs[0].bold = True
+        for line in kf:
+            p = doc.add_paragraph(style="List Bullet"); p.paragraph_format.space_after = 0
+            _run(p, line, size=10)
+        _para(doc, after=2)
+
+    _heading(doc, "Visit details")
     info = [("Visit date", rep["date"]), ("Visit reference", rep["ref"]), ("Visit type", h.get("visit_type", "")),
             ("Mode", h.get("visit_mode", "")), ("Facility level", h.get("facility_level", "")), ("Division", h.get("kcca_division", "")),
-            ("Lead mentor / assessor", h.get("lead_mentor") or h.get("assessor", "")), ("Co-mentor", h.get("co_mentor", "")),
             ("Facility in-charge", h.get("facility_in_charge", "")), ("Units visited", h.get("units_visited", "")),
             ("Visit source", h.get("visit_source", ""))]
     info = [(k, v) for k, v in info if str(v).strip()]
-    t = doc.add_table(rows=0, cols=4); t.style = "Table Grid"
-    for i in range(0, len(info), 2):
-        cells = t.add_row().cells
-        for j, (k, v) in enumerate(info[i:i + 2]):
-            cells[j * 2].text = ""; r = cells[j * 2].paragraphs[0].add_run(k); r.bold = True; r.font.size = Pt(9)
-            _shade(cells[j * 2], "F2F2F2")
-            cells[j * 2 + 1].text = str(v)
-    doc.add_paragraph()
+    if info:
+        t = doc.add_table(rows=0, cols=4)
+        for i in range(0, len(info), 2):
+            cells = t.add_row().cells
+            _row_flags(t.rows[-1])
+            for j in range(2):
+                k, v = info[i + j] if i + j < len(info) else ("", "")
+                cells[j * 2].text = ""; cells[j * 2 + 1].text = ""
+                _run(cells[j * 2].paragraphs[0], k, size=8.5, bold=True, color=GREY)
+                _run(cells[j * 2 + 1].paragraphs[0], str(v), size=9.5)
+                for c in (cells[j * 2], cells[j * 2 + 1]):
+                    c.paragraphs[0].paragraph_format.space_after = 0
+        _table_style(t, widths_cm=[3.0, 5.5, 3.0, 5.5])
+        _para(doc, after=2)
 
-    doc.add_heading("Visit team", 1)
+    _heading(doc, "Visit team")
     if len(rep["team_refs"]) > 1:
-        doc.add_paragraph(f"{len(rep['team_refs'])} teams visited this facility on {rep['date']}; everyone is listed.")
+        _text(doc, f"{len(rep['team_refs'])} teams visited this facility on {rep['date']}; everyone is listed.", color=GREY, size=9)
     _add_table(doc, rep["team"])
 
-    doc.add_heading("Summary", 1)
-    doc.add_paragraph(rep["summary"])
-    if rep["ssm_score"] is not None:
-        doc.add_paragraph(f"Support supervision score: {rep['ssm_score']:.0f}% ({rep['ssm_rating']}).")
-
-    doc.add_heading("Scores by topic", 1)
+    _heading(doc, "Scores by topic")
     png = _chart_png(rep)
     if png:
-        doc.add_picture(png, width=Inches(6.2))
+        doc.add_picture(png, width=_cm(PAGE_W_CM))
     _add_table(doc, rep["session"][["Topic", "Systems %", "Systems rating", "Records met %", "Overall rating"]] if not rep["session"].empty else rep["session"])
 
-    doc.add_heading("Health worker competency", 1)
+    _heading(doc, "Health worker competency")
     _add_table(doc, rep["competency"])
     if not rep["gaps"].empty:
-        doc.add_heading("Competencies most often not yet met", 2)
+        _heading(doc, "Competencies most often not yet met", 2)
         _add_table(doc, rep["gaps"])
 
-    doc.add_heading("Facility systems and service readiness - gaps", 1)
+    _heading(doc, "Facility systems and service readiness - gaps")
     _add_table(doc, rep["systems_gaps"])
     if not rep["indicators"].empty:
-        doc.add_heading("Data verification", 1)
+        _heading(doc, "Data verification")
         _add_table(doc, rep["indicators"])
 
-    doc.add_heading("Root cause analysis", 1)
+    _heading(doc, "Root cause analysis")
     if not rep["rca"].empty:
-        doc.add_paragraph(f"Method: {rep['rca']['Method'].iloc[0]}")
+        _text(doc, f"Method: {rep['rca']['Method'].iloc[0]}", color=GREY, size=9)
     _add_table(doc, rep["rca"][["Section", "Item", "Text"]] if not rep["rca"].empty else rep["rca"])
 
-    doc.add_heading("Action plan agreed", 1)
+    _heading(doc, "Action plan agreed")
     _add_table(doc, rep["actions"])
 
-    doc.add_heading("Follow-up of the previous action plan", 1)
+    _heading(doc, "Follow-up of the previous action plan")
     if not rep["followup"].empty:
         _add_table(doc, rep["followup"])
     elif not rep["previous_plan"].empty:
-        doc.add_paragraph(f"Actions agreed at the visit of {rep['previous_date']} and their status now:")
+        _text(doc, f"Actions agreed at the visit of {rep['previous_date']} and their status now:", color=GREY, size=9)
         _add_table(doc, rep["previous_plan"])
     else:
-        doc.add_paragraph("No previous action plan for this facility.")
+        _text(doc, "No previous action plan for this facility.", italic=True, color=GREY)
 
     if not rep["ipi"].empty:
-        doc.add_heading("IPI milestone mapping", 1); _add_table(doc, rep["ipi"])
+        _heading(doc, "IPI milestone mapping"); _add_table(doc, rep["ipi"])
     if not rep["routine"].empty:
-        doc.add_heading("Routine indicators", 1); _add_table(doc, rep["routine"])
+        _heading(doc, "Routine indicators"); _add_table(doc, rep["routine"])
     if not rep["attendance"].empty:
-        doc.add_heading("Attendance", 1); _add_table(doc, rep["attendance"])
+        _heading(doc, "Attendance"); _add_table(doc, rep["attendance"])
 
-    p = doc.add_paragraph(f"Generated {date.today():%d %B %Y} from the visit records.")
-    p.runs[0].italic = True
+
+def _cm(x):
+    from docx.shared import Cm
+    return Cm(x)
