@@ -60,6 +60,8 @@ SHEET_COLUMNS = {
     # sex / age / other breakdowns of a data element (see breakdowns.py)
     "Breakdowns": ["name", "data_element", "filters", "visible", "created_by", "created_at"],
     "KoboDeleted": ["sheet", "kobo_id", "deleted_by", "deleted_at"],
+    "Recipients": ["name", "email", "title", "active"],               # supervisors the reports can be emailed to
+    "EmailLog": ["sent_by", "report", "recipients", "subject", "status", "timestamp"],
     # Competency assessments: one row per item scored, per assessment (see competency.py)
     "Competency": ["assessment_id", "visit_ref", "facility", "mentee_name", "cadre", "service_area",
                    "assessment_type", "assessment_date", "item_id", "competency", "score", "assessor",
@@ -653,6 +655,21 @@ def save_table(sheet: str, df: pd.DataFrame):
     cols = SHEET_COLUMNS[sheet]
     out = df.reindex(columns=cols).fillna("").astype(str)
     ws = _get_or_create_ws(sheet)
+    _wrap_gspread_errors(ws.clear)()
+    _wrap_gspread_errors(ws.update)(range_name="A1", values=[cols] + out.values.tolist())
+    get_all.clear()
+
+
+def get_recipients() -> pd.DataFrame:
+    df = get_all("Recipients")
+    return df.drop(columns=["_row"], errors="ignore") if not df.empty else pd.DataFrame(columns=SHEET_COLUMNS["Recipients"])
+
+
+def save_recipients(df: pd.DataFrame):
+    cols = SHEET_COLUMNS["Recipients"]
+    out = df.reindex(columns=cols).fillna("").astype(str)
+    out = out[out["email"].str.strip() != ""]
+    ws = _get_or_create_ws("Recipients")
     _wrap_gspread_errors(ws.clear)()
     _wrap_gspread_errors(ws.update)(range_name="A1", values=[cols] + out.values.tolist())
     get_all.clear()

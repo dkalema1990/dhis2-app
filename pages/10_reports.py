@@ -6,6 +6,7 @@ import streamlit as st
 
 import auth
 import gsheets
+import mailer
 import mentorship
 import reports as rp
 
@@ -95,6 +96,14 @@ with t1:
                                    rp.docx_facility_reports(reps),
                                    file_name=("visit_report_" + (reps[0]["facility"] + "_" + reps[0]["date"] if len(reps) == 1 else f"{len(reps)}_facilities_{date.today():%Y%m%d}") + ".docx").replace(" ", "_"),
                                    mime=DOCX, type="primary", key="rp_dl_fac")
+                _me = st.session_state["user"]["display_name"]
+                _fname = ("visit_report_" + (reps[0]["facility"] + "_" + reps[0]["date"] if len(reps) == 1 else f"{len(reps)}_facilities_{date.today():%Y%m%d}") + ".docx").replace(" ", "_")
+                _names = ", ".join(dict.fromkeys(x["facility"] for x in reps))
+                _intro = (f"Please find attached the visit report for {reps[0]['facility']} ({reps[0]['date']}).\n\n{reps[0]['summary']}"
+                          if len(reps) == 1 else f"Please find attached the visit reports for {len(reps)} visits: {_names}.")
+                mailer.panel("rp_mail_fac", [(_fname, rp.docx_facility_reports(reps), DOCX)],
+                             f"Facility visit report - {_names}" + (f" - {reps[0]['date']}" if len(reps) == 1 else ""),
+                             f"Dear colleagues,\n\n{_intro}\n\nRegards,\n{_me}", "Facility visit report")
                 for n, rep in enumerate(reps):
                     with st.expander(f"{rep['facility']} - {rep['date']}", expanded=len(reps) == 1):
                         st.write(rep["summary"])
@@ -142,6 +151,9 @@ with t2:
             st.plotly_chart(fig, use_container_width=True)
         st.download_button("⬇️ Download Excel", rp.to_excel({"Performance and visits": ps["table"], "Needs a visit": ps["attention"]}),
                            file_name="performance_and_visits.xlsx", mime=XLSX, key="dl_perf")
+        _xl_rp_mail_perf = rp.to_excel({"Performance and visits": ps["table"], "Needs a visit": ps["attention"]})
+        mailer.panel("rp_mail_perf", [("performance_and_visits.xlsx", _xl_rp_mail_perf, XLSX)], "Performance and visits summary",
+                     "Dear colleagues,\n\nPlease find attached the performance and visits summary.\n\nRegards,\n" + st.session_state["user"]["display_name"], "performance and visits summary")
 
 # ---- 3. competency ----------------------------------------------------------------------
 with t3:
@@ -166,6 +178,9 @@ with t3:
         st.download_button("⬇️ Download Excel", rp.to_excel({"By topic": cr["by_topic"], "Health workers": cr["workers"],
                                                           "Weakest items": cr["weak_items"], "Progress": cr["progress"]}),
                            file_name="competency_report.xlsx", mime=XLSX, key="dl_comp")
+        _xl_rp_mail_comp = rp.to_excel({"By topic": cr["by_topic"], "Health workers": cr["workers"], "Weakest items": cr["weak_items"], "Progress": cr["progress"]})
+        mailer.panel("rp_mail_comp", [("competency_report.xlsx", _xl_rp_mail_comp, XLSX)], "Competency report",
+                     "Dear colleagues,\n\nPlease find attached the competency report.\n\nRegards,\n" + st.session_state["user"]["display_name"], "competency report")
 
 # ---- 4. action plan tracker -------------------------------------------------------------
 with t4:
@@ -189,3 +204,6 @@ with t4:
         y.markdown("**By owner**"); y.dataframe(at_["by_owner"], hide_index=True, use_container_width=True)
         st.download_button("⬇️ Download Excel", rp.to_excel({"Actions": at_["actions"], "By facility": at_["by_facility"], "By owner": at_["by_owner"]}),
                            file_name="action_plan_tracker.xlsx", mime=XLSX, key="dl_act")
+        _xl_rp_mail_act = rp.to_excel({"Actions": at_["actions"], "By facility": at_["by_facility"], "By owner": at_["by_owner"]})
+        mailer.panel("rp_mail_act", [("action_plan_tracker.xlsx", _xl_rp_mail_act, XLSX)], "Action plan tracker",
+                     "Dear colleagues,\n\nPlease find attached the action plan tracker.\n\nRegards,\n" + st.session_state["user"]["display_name"], "action plan tracker")
