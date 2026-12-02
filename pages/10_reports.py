@@ -1,3 +1,5 @@
+from datetime import date
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -48,36 +50,72 @@ with t1:
         st.info("No visits yet. Visits appear here after the Kobo visit form is synced.")
     else:
         facs = sorted(visits["facility"].astype(str).unique())
-        fac = st.selectbox("Facility", facs, key="rp_fac")
-        vs = rp.visits_for(D, fac)
-        labels = {rp.visit_label(r): r["visit_ref"] for _, r in vs.iterrows()}
-        pick = st.selectbox("Visit", list(labels), key="rp_visit")
-        _same_day = st.checkbox("List everyone from teams that visited this facility on the same day", value=True, key="rp_same_day",
-                                help="When two teams use the link for the same facility on the same day, each submission is its own visit. "
-                                     "This lists all the people from both teams in this report.")
-        rep = rp.facility_visit(D, labels[pick], same_day_teams=_same_day)
-        st.subheader(f"{rep['facility']} - {rep['date']}")
-        st.write(rep["summary"])
-        m = st.columns(4)
-        m[0].metric("Competency", f"{rep['competency_avg']:.0f}%" if rep["competency_avg"] is not None else "-",
-                    mentorship.rating(rep["competency_avg"]) if rep["competency_avg"] is not None else None, delta_color="off")
-        sy = rep["session"]["Systems %"].mean() if not rep["session"].empty else None
-        m[1].metric("Systems readiness", f"{sy:.0f}%" if sy == sy and sy is not None else "-")
-        m[2].metric("Actions agreed", len(rep["actions"]))
-        m[3].metric("Support supervision score", f"{rep['ssm_score']:.0f}%" if rep["ssm_score"] is not None else "-")
-        st.download_button("⬇️ Download Word report", rp.docx_facility_report(rep),
-                           file_name=f"visit_report_{rep['facility']}_{rep['date']}.docx".replace(" ", "_"), mime=DOCX, type="primary")
-        for title, key in [("Visit team", "team"), ("Scores by topic", "session"), ("Health worker competency", "competency"),
-                           ("Competencies most often not yet met", "gaps"), ("Facility systems gaps", "systems_gaps"),
-                           ("Data verification", "indicators"), ("Root cause analysis", "rca"), ("Action plan agreed", "actions"),
-                           ("Follow-up of previous actions", "followup"), ("Previous action plan - status now", "previous_plan"),
-                           ("IPI milestone mapping", "ipi"), ("Routine indicators", "routine"), ("Attendance", "attendance")]:
-            df = rep[key]
-            with st.expander(f"{title} ({len(df)})", expanded=key in ("team", "competency", "actions")):
-                if key == "previous_plan" and df.empty:
-                    st.caption("No previous action plan for this facility.")
-                else:
-                    _show(df)
+        fsel = st.multiselect("Facilities (one or more)", facs, default=facs[:1], key="rp_facs")
+        if not fsel:
+            st.info("Pick at least one facility.")
+        else:
+            how = st.radio("Which visits?", ["Latest visit of each facility", "I'll choose the visits", "All visits in a date range"],
+                           horizontal=True, key="rp_how")
+            vs = visits[visits["facility"].astype(str).isin(fsel)].copy()
+            vs["_d"] = pd.to_datetime(vs["visit_date"], errors="coerce")
+            if how.startswith("Latest"):
+                vs = vs.sort_values("_d").groupby(vs["facility"].astype(str).str.lower(), as_index=False).tail(1)
+                refs = vs.sort_values(["facility"])["visit_ref"].tolist()
+            elif how.startswith("I'll"):
+                labels = {f"{r['facility']} - {rp.visit_label(r)}": r["visit_ref"] for _, r in vs.sort_values(["facility", "_d"], ascending=[True, False]).iterrows()}
+                chosen = st.multiselect("Visits", list(labels), default=list(labels)[:1], key="rp_visits")
+                refs = [labels[c] for c in chosen]
+            else:
+                lo, hi = vs["_d"].min().date(), vs["_d"].max().date()
+                dr = st.date_input("Visits between", (lo, hi), min_value=lo, max_value=hi, key="rp_range")
+                dr = dr if isinstance(dr, (tuple, list)) and len(dr) == 2 else (lo, hi)
+                m_ = vs[(vs["_d"].dt.date >= dr[0]) & (vs["_d"].dt.date <= dr[1])].sort_values(["facility", "_d"])
+                refs = m_["visit_ref"].tolist()
+            _same_day = st.checkbox("List everyone from teams that visited a facility on the same day", value=True, key="rp_same_day",
+                                    help="When two teams use the link for the same facility on the same day, each submission is its own visit. "
+                                         "This lists all the people from both teams in the report.")
+            # a facility visited by two teams on one day is one report, not two
+            reps, seen = [], set()
+            for ref in refs:
+                rep = rp.facility_visit(D, ref, same_day_teams=_same_day)
+                key = (rep["facility"].lower(), rep["date"]) if _same_day else ref
+                if key in seen:
+                    continue
+                seen.add(key); reps.append(rep)
+            if not reps:
+                st.info("No visits match.")
+            else:
+                if len(reps) > 1:
+                    ov = pd.DataFrame([{"Facility": x["facility"], "Date": x["date"], "Visit team": ", ".join(x["team"]["Name"]) if len(x["team"]) else "",
+                                        "Competency %": x["competency_avg"],
+                                        "Systems %": (x["session"]["Systems %"].mean() if not x["session"].empty else None),
+                                        "Actions agreed": len(x["actions"])} for x in reps])
+                    st.dataframe(ov.style.format({"Competency %": "{:.0f}", "Systems %": "{:.0f}"}, na_rep=""), use_container_width=True, hide_index=True)
+                st.download_button(f"⬇️ Download Word report ({len(reps)} visit report{'s' if len(reps) > 1 else ''}, one file)",
+                                   rp.docx_facility_reports(reps),
+                                   file_name=("visit_report_" + (reps[0]["facility"] + "_" + reps[0]["date"] if len(reps) == 1 else f"{len(reps)}_facilities_{date.today():%Y%m%d}") + ".docx").replace(" ", "_"),
+                                   mime=DOCX, type="primary", key="rp_dl_fac")
+                for n, rep in enumerate(reps):
+                    with st.expander(f"{rep['facility']} - {rep['date']}", expanded=len(reps) == 1):
+                        st.write(rep["summary"])
+                        m = st.columns(4)
+                        m[0].metric("Competency", f"{rep['competency_avg']:.0f}%" if rep["competency_avg"] is not None else "-",
+                                    mentorship.rating(rep["competency_avg"]) if rep["competency_avg"] is not None else None, delta_color="off")
+                        sy = rep["session"]["Systems %"].mean() if not rep["session"].empty else None
+                        m[1].metric("Systems readiness", f"{sy:.0f}%" if sy == sy and sy is not None else "-")
+                        m[2].metric("Actions agreed", len(rep["actions"]))
+                        m[3].metric("Support supervision score", f"{rep['ssm_score']:.0f}%" if rep["ssm_score"] is not None else "-")
+                        for title, key in [("Visit team", "team"), ("Scores by topic", "session"), ("Health worker competency", "competency"),
+                                           ("Competencies most often not yet met", "gaps"), ("Facility systems gaps", "systems_gaps"),
+                                           ("Data verification", "indicators"), ("Root cause analysis", "rca"), ("Action plan agreed", "actions"),
+                                           ("Follow-up of previous actions", "followup"), ("Previous action plan - status now", "previous_plan"),
+                                           ("IPI milestone mapping", "ipi"), ("Routine indicators", "routine"), ("Attendance", "attendance")]:
+                            df = rep[key]
+                            st.markdown(f"**{title}** ({len(df)})")
+                            if key == "previous_plan" and df.empty:
+                                st.caption("No previous action plan for this facility.")
+                            elif key in ("team", "competency", "actions") or not df.empty:
+                                _show(df)
 
 # ---- 2. performance and visits ----------------------------------------------------------
 with t2:

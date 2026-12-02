@@ -530,13 +530,33 @@ def _chart_png(rep: dict):
     return buf
 
 
-def docx_facility_report(rep: dict) -> bytes:
+def _new_doc():
     from docx import Document
     from docx.shared import Inches, Pt
     doc = Document()
     sec = doc.sections[0]
     sec.left_margin = sec.right_margin = Inches(0.8)
     doc.styles["Normal"].font.name = "Calibri"; doc.styles["Normal"].font.size = Pt(10.5)
+    return doc
+
+
+def docx_facility_report(rep: dict) -> bytes:
+    return docx_facility_reports([rep])
+
+
+def docx_facility_reports(reps: list) -> bytes:
+    """One Word file with a report per facility visit, each starting on a new page."""
+    doc = _new_doc()
+    for i, rep in enumerate(reps):
+        if i:
+            doc.add_page_break()
+        _write_report(doc, rep)
+    buf = io.BytesIO(); doc.save(buf)
+    return buf.getvalue()
+
+
+def _write_report(doc, rep: dict):
+    from docx.shared import Inches, Pt
     h = rep["header"]
     doc.add_heading("Facility Mentorship / Support Supervision Visit Report", 0)
     doc.add_heading(rep["facility"], 1)
@@ -610,5 +630,3 @@ def docx_facility_report(rep: dict) -> bytes:
 
     p = doc.add_paragraph(f"Generated {date.today():%d %B %Y} from the visit records.")
     p.runs[0].italic = True
-    buf = io.BytesIO(); doc.save(buf)
-    return buf.getvalue()
