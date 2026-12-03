@@ -162,10 +162,16 @@ def _wrap_gspread_errors(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         import gspread
-        try:
-            return fn(*args, **kwargs)
-        except gspread.exceptions.APIError as e:
-            raise RuntimeError(_friendly_gspread_error(e)) from e
+        import time
+        for attempt in range(3):
+            try:
+                return fn(*args, **kwargs)
+            except gspread.exceptions.APIError as e:
+                code = getattr(getattr(e, "response", None), "status_code", None)
+                if code == 429 and attempt < 2:          # per-minute read quota: wait for the window to reset, then retry
+                    time.sleep(20)
+                    continue
+                raise RuntimeError(_friendly_gspread_error(e)) from e
     return wrapper
 
 
@@ -250,7 +256,7 @@ def append_record(sheet: str, record: dict):
     get_all.clear()  # this sheet changed — next read should be fresh, not the cached one
 
 
-@st.cache_data(ttl=30, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def get_all(sheet: str) -> pd.DataFrame:
     """Returns all rows plus a `_row` column = the actual Google Sheet row number,
     needed for editing/deleting a specific record. Cached for 30s: this is the
@@ -488,28 +494,57 @@ def delete_calculated_field(name: str):
 # ---------------------------------------------------------------------
 # Kobo support: bulk import, duplicate protection, header upgrade
 # ---------------------------------------------------------------------
+_KOBO_COLS_OK = {"done": False}
+
+
 def ensure_kobo_columns():
     """Tabs created before Kobo support lack the trailing `kobo_id` column. Add the header
     in place (existing rows are untouched). Refuses if the header was customised, rather
-    than guessing."""
-    for sheet in KOBO_SHEETS + ("VisitTools", "VisitRCA", "VisitActions", "Competency") + DQA_TABS:      # tabs that gained trailing columns
-        ws = _get_or_create_ws(sheet)
+    than guessing. All headers are read in ONE request, and only once per running app."""
+    if _KOBO_COLS_OK["done"]:
+        return
+    tabs = list(KOBO_SHEETS + ("VisitTools", "VisitRCA", "VisitActions", "Competency") + DQA_TABS)
+    for t in tabs:
+        _get_or_create_ws(t)
+    res = _wrap_gspread_errors(_spreadsheet().values_batch_get)([f"'{t}'!1:1" for t in tabs])
+    for sheet, vr in zip(tabs, res.get("valueRanges", [])):
         expected = SHEET_COLUMNS[sheet]
-        header = _wrap_gspread_errors(ws.row_values)(1)
+        header = (vr.get("values") or [[]])[0]
         if header == expected:
             continue
         if header == expected[:len(header)]:
             last = _col_letter(len(expected))
-            _wrap_gspread_errors(ws.update)(range_name=f"A1:{last}1", values=[expected])
+            _wrap_gspread_errors(_get_or_create_ws(sheet).update)(range_name=f"A1:{last}1", values=[expected])
         else:
             raise RuntimeError(
                 f"The header row of the '{sheet}' tab doesn't match what the app expects, so it can't be "
                 f"upgraded automatically. Expected: {', '.join(expected)}")
+    _KOBO_COLS_OK["done"] = True
     get_all.clear()
+
+
+_KOBO_IDS = {}
+
+
+def prefetch_kobo_ids(tabs) -> None:
+    """Read the kobo_id column of several tabs in ONE request (a sync used to read each whole tab)."""
+    _KOBO_IDS.clear()
+    tabs = [t for t in dict.fromkeys(tabs) if "kobo_id" in SHEET_COLUMNS.get(t, ())]
+    if not tabs:
+        return
+    for t in tabs:
+        _get_or_create_ws(t)
+    ranges = [f"'{t}'!{_col_letter(SHEET_COLUMNS[t].index('kobo_id') + 1)}2:{_col_letter(SHEET_COLUMNS[t].index('kobo_id') + 1)}"
+              for t in tabs]
+    res = _wrap_gspread_errors(_spreadsheet().values_batch_get)(ranges)
+    for t, vr in zip(tabs, res.get("valueRanges", [])):
+        _KOBO_IDS[t] = {str(r[0]).strip() for r in vr.get("values", []) if r and str(r[0]).strip()}
 
 
 def get_kobo_ids(sheet: str) -> set:
     """Kobo submission IDs already imported into this tab."""
+    if sheet in _KOBO_IDS:
+        return set(_KOBO_IDS[sheet])
     df = get_all(sheet)
     if df.empty or "kobo_id" not in df.columns:
         return set()
@@ -533,7 +568,6 @@ def append_kobo_rows(sheet: str, records: list, chunk: int = 500) -> int:
     rows = [[str(r.get(c, "")) for c in cols] for r in records]
     for i in range(0, len(rows), chunk):
         _wrap_gspread_errors(ws.append_rows)(rows[i:i + chunk])
-    get_all.clear()
     return len(rows)
 
 

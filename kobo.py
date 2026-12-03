@@ -289,7 +289,13 @@ def sync_form(form_key: str) -> dict:
 
     subs = fetch_submissions(_server(cfg), cfg["token"], form["asset_uid"])
 
-    gsheets.get_all.clear()                                # compare against the live Sheet, not a cached copy
+    # compare against the live Sheet: read every kobo_id column needed in ONE request
+    need = [sheet]
+    if form_key == "TOOLS":
+        need += list(visit_tools.CHILD_TABS) + ["Competency", "SSM"]
+    elif form_key == "RDQA":
+        need += list(dqa.CHILD_TABS)
+    gsheets.prefetch_kobo_ids(need)
     known = gsheets.get_kobo_ids(sheet)
     deleted = gsheets.get_kobo_deleted_ids(sheet)
     items = competency.load_items() if form_key == "COMP" else None
@@ -392,6 +398,7 @@ def sync_form(form_key: str) -> dict:
     res = {"fetched": len(subs), "new": new_subs, "already_in_sheet": already, "deleted_skipped": skipped_deleted}
     if form_key in ("COMP", "TOOLS", "RDQA"):
         res.update(rows=rows_added, empty=empty)
+    gsheets.get_all.clear()                                # new rows were added: dashboards must re-read
     if form_key == "TOOLS":
         res.update(assessments=comp_assessments, reports=ssm_reports, comp_empty=comp_empty)
     return res
