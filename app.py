@@ -61,9 +61,10 @@ role = st.session_state["user"]["role"]
 
 facility_page = st.Page("pages/1_facility_dashboard.py", title="Facility Dashboard", icon="🏥")
 activities_page = st.Page("pages/5_activities_dashboard.py", title="Activities Dashboard", icon="📊")
+evidence_page = st.Page("pages/7_visit_evidence.py", title="Visit Evidence", icon="📍")
 
 if role == "viewer":
-    pages = [facility_page, activities_page, reports_page]
+    pages = [facility_page, activities_page, reports_page, evidence_page]
 else:
     home_page = st.Page("pages/0_home.py", title="Home", icon="🏠")
     dqa_page = st.Page("pages/2_dqa_form.py", title="DQA Form", icon="📋")
@@ -74,7 +75,8 @@ else:
     visit_tools_page = st.Page("pages/9_visit_tools.py", title="Visit tools", icon="🧭")
     reports_page = st.Page("pages/10_reports.py", title="Reports", icon="📄")
     dqa1_page = st.Page("pages/11_dqa.py", title="DQA", icon="🔎")
-    pages = [home_page, facility_page, dqa_page, ssm_page, lv_page, competency_page, activities_page, account_page, visit_tools_page, reports_page, dqa1_page]
+    evidence_page = st.Page("pages/7_visit_evidence.py", title="Visit Evidence", icon="📍")
+    pages = [home_page, facility_page, dqa_page, ssm_page, lv_page, competency_page, activities_page, account_page, visit_tools_page, reports_page, dqa1_page, evidence_page]
 
 nav = st.navigation(pages)
 nav.run()
