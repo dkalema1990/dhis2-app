@@ -62,6 +62,9 @@ SHEET_COLUMNS = {
     "KoboDeleted": ["sheet", "kobo_id", "deleted_by", "deleted_at"],
     "Recipients": ["name", "email", "title", "active"],               # supervisors the reports can be emailed to
     "EmailLog": ["sent_by", "report", "recipients", "subject", "status", "timestamp"],
+    # Evidence an admin attaches to a visit / RDQA from inside the app, and a log of admin corrections
+    "VisitEvidence": ["visit_ref", "facility", "visit_date", "activity", "kind", "description", "link", "uploaded_by", "timestamp", "kobo_id"],
+    "EditLog": ["sheet", "kobo_id", "visit_ref", "facility", "edited_by", "changes", "timestamp"],
     # Competency assessments: one row per item scored, per assessment (see competency.py)
     "Competency": ["assessment_id", "visit_ref", "facility", "mentee_name", "cadre", "service_area",
                    "assessment_type", "assessment_date", "item_id", "competency", "score", "assessor",
