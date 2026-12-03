@@ -26,21 +26,18 @@ kobo.render_sync_panel()
 tab1, tab2, tab3 = st.tabs(["🔍 DQA", "🤝 Support Supervision", "📘 Learning Visits"])
 
 with tab1:
-    df = _load("DQA")
-    if df is None:
-        pass
-    elif df.empty:
-        st.info("No DQA activities logged yet.")
-    else:
-        c1, c2 = st.columns(2)
-        c1.metric("Total DQAs conducted", len(df))
-        c2.metric("Facilities covered", df["facility"].nunique())
-        fig = px.bar(df.groupby("facility").size().reset_index(name="count"),
-                     x="facility", y="count", title="DQAs per facility")
-        st.plotly_chart(fig, use_container_width=True)
-        st.dataframe(df.drop(columns=["_row"]), use_container_width=True, hide_index=True)
-        if is_admin:
-            gsheets.render_admin_management("DQA")
+    import dqa_view
+    dqa_view.render("dash_dq")          # the full RDQA tool: scores, gaps, validation, actions
+    with st.expander("Older simple DQA log entries (before the RDQA tool)"):
+        df = _load("DQA")
+        if df is None:
+            pass
+        elif df.empty:
+            st.caption("No older DQA entries.")
+        else:
+            st.dataframe(df.drop(columns=["_row"]), use_container_width=True, hide_index=True)
+            if is_admin:
+                gsheets.render_admin_management("DQA")
 
 with tab2:
     df = _load("SSM")
