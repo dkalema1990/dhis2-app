@@ -2,6 +2,7 @@ import streamlit as st
 import plotly.express as px
 import auth
 import gsheets
+import kobo
 
 auth.require_login()
 auth.sidebar_user_badge()
@@ -19,6 +20,8 @@ def _load(name):
 
 
 st.title("📊 DQA / Support Supervision / Learning Visit Dashboard")
+
+kobo.render_sync_panel()
 
 tab1, tab2, tab3 = st.tabs(["🔍 DQA", "🤝 Support Supervision", "📘 Learning Visits"])
 
