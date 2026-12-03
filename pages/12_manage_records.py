@@ -24,6 +24,8 @@ KINDS = {
 }
 KEYS = ("visit_ref", "facility", "visit_date")          # copied into every child row of a visit
 LOCKED = {"_row", "kobo_id", "timestamp"}
+# every kind of evidence accepts photos, PDFs and Word files (plus Excel/CSV lists)
+ALLOWED = ["jpg", "jpeg", "png", "webp", "heic", "pdf", "doc", "docx", "xlsx", "xls", "csv"]
 
 
 def _pick(key_prefix):
@@ -144,17 +146,16 @@ with tab_ev:
         ekind = c1.selectbox("What is it?", ["Photo", "Attendance list", "Supporting document", "Other"], key="ev_kind")
         desc = c2.text_input("Description (optional)", key="ev_desc")
         files = st.file_uploader("Choose files", accept_multiple_files=True, key="ev_files",
-                                 type=storage.PHOTO_TYPES if ekind == "Photo" else storage.ATTENDANCE_TYPES)
+                                 type=ALLOWED)
         if st.button("⬆️ Upload and attach", type="primary", disabled=not files, key="ev_go"):
             ok, bad = 0, []
             with st.spinner("Uploading..."):
                 for f in files:
                     try:
                         data = f.getvalue()
-                        storage.check_file(f.name, len(data), storage.PHOTO_TYPES if ekind == "Photo" else storage.ATTENDANCE_TYPES)
+                        storage.check_file(f.name, len(data), ALLOWED)
                         name = f.name
-                        if ekind == "Photo":
-                            data, name = storage.prepare_image(data, name)
+                        data, name = storage.prepare_image(data, name)        # shrinks jpg/png photos; other files unchanged
                         link = storage.save_file(data, name, ["VISIT" if main2 == "VisitTools" else "RDQA", fac2, date2])
                         gsheets.append_record("VisitEvidence", {"visit_ref": ref2, "facility": fac2, "visit_date": date2,
                                                                 "activity": "Visit" if main2 == "VisitTools" else "RDQA",
