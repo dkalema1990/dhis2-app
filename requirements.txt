@@ -8,3 +8,4 @@ openpyxl>=3.1
 streamlit-geolocation
 python-docx
 matplotlib
+streamlit[pdf]
