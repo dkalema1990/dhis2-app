@@ -28,6 +28,23 @@ LOCKED = {"_row", "kobo_id", "timestamp"}
 ALLOWED = ["jpg", "jpeg", "png", "webp", "heic", "pdf", "doc", "docx", "xlsx", "xls", "csv"]
 
 
+@st.cache_data(ttl=900, show_spinner=False, max_entries=40)
+def _fetch(url: str):
+    """Files in the private evidence repository are opened through the app's token."""
+    return storage.fetch_file(url)
+
+
+def _is_image(blob: bytes) -> bool:
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(blob)) as im:
+            im.verify()
+        return True
+    except Exception:
+        return False
+
+
 def _pick(key_prefix):
     kind = st.radio("Record type", list(KINDS), horizontal=True, key=f"{key_prefix}_kind")
     main, children = KINDS[kind]
@@ -189,6 +206,21 @@ with tab_ev:
                          column_config={"link": st.column_config.LinkColumn("Link")})
             st.caption("Links to a private GitHub repository open only for people with access to it.")
             lab = {int(r["_row"]): f"{r['kind']} · {r['description'] or str(r['link'])[-40:]} · {str(r['timestamp'])[:10]}" for _, r in mine.iterrows()}
+            st.markdown("**Open an attachment**")
+            sel = st.selectbox("Attachment", list(lab), format_func=lambda k: lab[k], key="ev_open_pick")
+            link = str(mine[mine["_row"] == sel].iloc[0]["link"])
+            if st.button("👁️ Open here", key="ev_open"):
+                try:
+                    blob, mime = _fetch(link)
+                    fname = link.rsplit("/", 1)[-1] or "evidence"
+                    if mime.startswith("image/") and _is_image(blob):
+                        st.image(blob, caption=fname)
+                    else:
+                        st.info("This type of file can't be shown on the page. Download it to open it.")
+                    st.download_button("⬇️ Download " + fname, blob, file_name=fname, mime=mime, key="ev_dl_open")
+                except RuntimeError as e:
+                    st.error(f"Couldn't open it here: {e}")
+                    st.markdown(f"You can try the direct link: {link}")
             with st.expander("Remove an attachment (the file itself stays in storage)"):
                 pick = st.selectbox("Attachment", list(lab), format_func=lambda k: lab[k], key="ev_del_pick")
                 if st.button("🗑️ Remove from this record", key="ev_del"):
