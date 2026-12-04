@@ -35,10 +35,10 @@ def _pick(key_prefix):
         df = gsheets.get_all(main)
     except RuntimeError as e:
         st.error(f"Couldn't load {main}: {e}")
-        st.stop()
+        return None
     if df.empty:
         st.info("Nothing here yet. Records appear after a Kobo sync.")
-        st.stop()
+        return None
     df = df.copy()
     df["_label"] = df.apply(lambda r: f"{str(r.get('visit_date', ''))[:10]} · {r.get('facility', '')} · {r.get('visit_ref', '')}", axis=1)
     df = df.sort_values("visit_date", ascending=False).reset_index(drop=True)
@@ -75,66 +75,71 @@ tab_edit, tab_ev = st.tabs(["✏️ Edit records", "📎 Add evidence"])
 
 # =====================================================================
 with tab_edit:
-    kind, main, children, row = _pick("ed")
-    kid = str(row.get("kobo_id", "")).strip()
-    if not kid:
+    picked = _pick("ed")
+    kid = str(picked[3].get("kobo_id", "")).strip() if picked else ""
+    if picked and not kid:
         st.warning("This record has no Kobo ID (it was typed in by hand), so its related rows can't be found. "
                    "Edit it directly in the Google Sheet.")
-        st.stop()
-    st.caption("Edit the cells and click **Save** under each table. The score columns are stored values: changing an "
-               "answer does not recalculate them, so correct the score too if it should change. Kobo ID and timestamp are locked.")
-    if st.button("🔄 Reload from the Sheet", key="ed_reload"):
-        gsheets.get_all.clear()
-        st.rerun()
+    picked = picked if kid else None
+    if picked:
+        kind, main, children, row = picked
+        st.caption("Edit the cells and click **Save** under each table. The score columns are stored values: changing an "
+                   "answer does not recalculate them, so correct the score too if it should change. Kobo ID and timestamp are locked.")
+        if st.button("🔄 Reload from the Sheet", key="ed_reload"):
+            gsheets.get_all.clear()
+            st.rerun()
 
-    def editor(sheet, title, is_main=False):
-        d = gsheets.get_all(sheet)
-        if d.empty or "kobo_id" not in d.columns:
-            return
-        d = d[d["kobo_id"].astype(str).str.strip() == kid].copy()
-        if d.empty:
-            return
-        d = d.fillna("").astype(str)
-        d.index = range(len(d))
-        with st.expander(f"{title} ({len(d)} row{'s' if len(d) != 1 else ''})", expanded=is_main):
-            show = d.drop(columns=["_row"])
-            ed = st.data_editor(show, key=f"ed_{sheet}_{kid}", use_container_width=True, hide_index=True,
-                                disabled=[c for c in show.columns if c in LOCKED], num_rows="fixed")
-            ed = ed.fillna("").astype(str)
-            ed.insert(0, "_row", d["_row"])
-            ups = _diff(d, ed, sheet)
-            if st.button(f"💾 Save changes to {title}", key=f"sv_{sheet}_{kid}", disabled=not ups, type="primary"):
-                try:
-                    extra = []
-                    if is_main:                                   # keep the visit's reference / facility / date the same everywhere
-                        moved = {c: v for _, c, v, _o in ups if c in KEYS}
-                        if moved:
-                            for t in children:
-                                ct = gsheets.get_all(t)
-                                if ct.empty or "kobo_id" not in ct.columns:
-                                    continue
-                                for _, cr in ct[ct["kobo_id"].astype(str).str.strip() == kid].iterrows():
-                                    extra.append((t, int(cr["_row"]), moved))
-                    _save(sheet, ups, kid, row.get("visit_ref", ""), row.get("facility", ""))
-                    by_tab = {}
-                    for t, r_, mv in extra:
-                        by_tab.setdefault(t, []).extend((r_, c, v, "") for c, v in mv.items() if c in gsheets.SHEET_COLUMNS[t])
-                    for t, u in by_tab.items():
-                        gsheets.set_cells(t, [(r_, c, v) for r_, c, v, _ in u])
-                    st.success(f"Saved {len(ups)} change(s)." + (f" Also updated {sum(len(u) for u in by_tab.values())} related cell(s)." if by_tab else ""))
-                    st.rerun()
-                except RuntimeError as e:
-                    st.error(str(e))
+        def editor(sheet, title, is_main=False):
+            d = gsheets.get_all(sheet)
+            if d.empty or "kobo_id" not in d.columns:
+                return
+            d = d[d["kobo_id"].astype(str).str.strip() == kid].copy()
+            if d.empty:
+                return
+            d = d.fillna("").astype(str)
+            d.index = range(len(d))
+            with st.expander(f"{title} ({len(d)} row{'s' if len(d) != 1 else ''})", expanded=is_main):
+                show = d.drop(columns=["_row"])
+                ed = st.data_editor(show, key=f"ed_{sheet}_{kid}", use_container_width=True, hide_index=True,
+                                    disabled=[c for c in show.columns if c in LOCKED], num_rows="fixed")
+                ed = ed.fillna("").astype(str)
+                ed.insert(0, "_row", d["_row"])
+                ups = _diff(d, ed, sheet)
+                if st.button(f"💾 Save changes to {title}", key=f"sv_{sheet}_{kid}", disabled=not ups, type="primary"):
+                    try:
+                        extra = []
+                        if is_main:                                   # keep the visit's reference / facility / date the same everywhere
+                            moved = {c: v for _, c, v, _o in ups if c in KEYS}
+                            if moved:
+                                for t in children:
+                                    ct = gsheets.get_all(t)
+                                    if ct.empty or "kobo_id" not in ct.columns:
+                                        continue
+                                    for _, cr in ct[ct["kobo_id"].astype(str).str.strip() == kid].iterrows():
+                                        extra.append((t, int(cr["_row"]), moved))
+                        _save(sheet, ups, kid, row.get("visit_ref", ""), row.get("facility", ""))
+                        by_tab = {}
+                        for t, r_, mv in extra:
+                            by_tab.setdefault(t, []).extend((r_, c, v, "") for c, v in mv.items() if c in gsheets.SHEET_COLUMNS[t])
+                        for t, u in by_tab.items():
+                            gsheets.set_cells(t, [(r_, c, v) for r_, c, v, _ in u])
+                        st.success(f"Saved {len(ups)} change(s)." + (f" Also updated {sum(len(u) for u in by_tab.values())} related cell(s)." if by_tab else ""))
+                        st.rerun()
+                    except RuntimeError as e:
+                        st.error(str(e))
 
-    editor(main, f"{'Visit' if main == 'VisitTools' else 'RDQA assessment'} details", is_main=True)
-    for t in children:
-        editor(t, t)
-    ev = gsheets.get_all("VisitEvidence")
-    st.caption("Evidence attached to this record is managed on the next tab.")
+        editor(main, f"{'Visit' if main == 'VisitTools' else 'RDQA assessment'} details", is_main=True)
+        for t in children:
+            editor(t, t)
+        ev = gsheets.get_all("VisitEvidence")
+        st.caption("Evidence attached to this record is managed on the next tab.")
 
 # =====================================================================
 with tab_ev:
-    kind2, main2, _children2, row2 = _pick("ev")
+    picked2 = _pick("ev")
+    if picked2 is None:
+        st.stop()
+    kind2, main2, _children2, row2 = picked2
     kid2 = str(row2.get("kobo_id", "")).strip()
     ref2, fac2, date2 = str(row2.get("visit_ref", "")), str(row2.get("facility", "")), str(row2.get("visit_date", ""))[:10]
     if not storage.is_configured():
@@ -143,7 +148,7 @@ with tab_ev:
     else:
         st.caption(f"Files are saved to {storage.describe()}, under {('VISIT' if main2 == 'VisitTools' else 'RDQA')} / {fac2} / {date2}.")
         c1, c2 = st.columns(2)
-        ekind = c1.selectbox("What is it?", ["Photo", "Attendance list", "Supporting document", "Other"], key="ev_kind")
+        ekind = c1.selectbox("What is it?", ["Photo", "Attendance list", "Supporting document", "Other"], key="ev_type")
         desc = c2.text_input("Description (optional)", key="ev_desc")
         files = st.file_uploader("Choose files", accept_multiple_files=True, key="ev_files",
                                  type=ALLOWED)
