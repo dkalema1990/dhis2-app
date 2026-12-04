@@ -73,6 +73,27 @@ def _load() -> pd.DataFrame:
         df["n_attendance"] = df["attendance_links"].map(lambda v: len(_links(v)))
         frames.append(df[["activity", "facility", "date", "submitted_by", "lat", "lon", "gps_accuracy_m",
                           "photo_links", "attendance_links", "n_photos", "n_attendance"]])
+    # Files an admin attached from "Edit & evidence" (visits and RDQA assessments): one row per visit
+    try:
+        ev = gsheets.get_all("VisitEvidence")
+    except RuntimeError:
+        ev = pd.DataFrame()
+    if not ev.empty:
+        ev = ev.copy().fillna("")
+        for c in ("activity", "visit_ref", "facility", "visit_date", "kind", "link", "uploaded_by"):
+            if c not in ev.columns:
+                ev[c] = ""
+        rows = []
+        for (act, ref, fac, vd), g in ev.groupby(["activity", "visit_ref", "facility", "visit_date"], dropna=False):
+            photos = [str(x) for x, k in zip(g["link"], g["kind"]) if k == "Photo" and str(x).strip()]
+            others = [str(x) for x, k in zip(g["link"], g["kind"]) if k != "Photo" and str(x).strip()]
+            rows.append({"activity": "RDQA" if act == "RDQA" else "Visit (support supervision)", "facility": fac,
+                         "date": str(vd)[:10], "submitted_by": ", ".join(sorted({str(u) for u in g["uploaded_by"] if str(u)})),
+                         "lat": float("nan"), "lon": float("nan"), "gps_accuracy_m": "",
+                         "photo_links": "|".join(photos), "attendance_links": "|".join(others),
+                         "n_photos": len(photos), "n_attendance": len(others)})
+        if rows:
+            frames.append(pd.DataFrame(rows))
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
@@ -140,7 +161,7 @@ with c2:
     if pd.notna(row["lat"]):
         st.map(pd.DataFrame({"latitude": [row["lat"]], "longitude": [row["lon"]]}), zoom=15, height=200)
 
-for title, cell in (("Attendance lists", row["attendance_links"]), ("Photos", row["photo_links"])):
+for title, cell in (("Attendance lists and documents", row["attendance_links"]), ("Photos", row["photo_links"])):
     links = _links(cell)
     st.markdown(f"**{title}** ({len(links)})")
     if not links:
@@ -150,7 +171,7 @@ for title, cell in (("Attendance lists", row["attendance_links"]), ("Photos", ro
         source = _needs_fetch(url)
         if source:
             # These files need a token, so the app fetches them on your behalf
-            if st.button(f"Show {title.lower().rstrip('s')} {i} (from {source})", key=f"ev_{title}_{i}_{pick}"):
+            if st.button(f"Show file {i} of {title.lower()} (from {source})", key=f"ev_{title}_{i}_{pick}"):
                 try:
                     blob, ctype = _fetch_private_file(url)
                     shown = False
@@ -166,7 +187,7 @@ for title, cell in (("Attendance lists", row["attendance_links"]), ("Photos", ro
                 except RuntimeError as e:
                     st.error(str(e))
         else:
-            st.link_button(f"Open {title.lower().rstrip('s')} {i} ↗", url)
+            st.link_button(f"Open file {i} of {title.lower()} ↗", url)
 
 st.download_button("⬇️ Download this list (CSV)",
                    d.drop(columns=["lat", "lon"]).to_csv(index=False).encode("utf-8"),
