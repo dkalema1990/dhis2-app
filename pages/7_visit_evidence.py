@@ -51,6 +51,45 @@ def _is_previewable_image(blob: bytes) -> bool:
         return False
 
 
+def _preview(blob: bytes, url: str) -> bool:
+    """Show a file on the page where the browser can't open it by itself. True if something was shown."""
+    ext = url.rsplit(".", 1)[-1].lower().split("?")[0] if "." in url else ""
+    try:
+        if ext in ("jpg", "jpeg", "png", "webp", "gif"):
+            if _is_previewable_image(blob):
+                st.image(blob, use_container_width=True)
+                return True
+            st.caption("This image can't be previewed here (for example an iPhone HEIC photo). Download it instead.")
+            return False
+        if ext == "pdf":
+            if hasattr(st, "pdf"):
+                st.pdf(blob, height=600)
+                return True
+            st.caption("To view PDFs on the page, add `streamlit[pdf]` to requirements.txt. Download it for now.")
+            return False
+        if ext == "docx":
+            import docx
+            d = docx.Document(io.BytesIO(blob))
+            with st.container(height=500, border=True):
+                for para in d.paragraphs:
+                    if para.text.strip():
+                        st.markdown(("### " if para.style.name.lower().startswith("heading") else "") + para.text)
+                for t in d.tables:
+                    st.dataframe(pd.DataFrame([[c.text for c in r.cells] for r in t.rows]), hide_index=True,
+                                 use_container_width=True)
+            st.caption("Text preview. Download the file to see the exact layout.")
+            return True
+        if ext in ("xlsx", "xls", "csv"):
+            df = pd.read_csv(io.BytesIO(blob)) if ext == "csv" else pd.read_excel(io.BytesIO(blob))
+            st.dataframe(df.head(200), use_container_width=True, hide_index=True)
+            return True
+        if ext == "doc":
+            st.caption("Old .doc files can't be previewed. Download it to open it.")
+    except Exception as e:
+        st.caption(f"Couldn't preview this file ({e}). Download it instead.")
+    return False
+
+
 def _links(cell) -> list:
     return [u.strip() for u in str(cell or "").split("|") if u.strip()]
 
@@ -225,16 +264,9 @@ for title, cell in (("Attendance lists", row["attendance_links"]),
             if st.button(f"Show file {i} of {title.lower()} (from {source})", key=f"ev_{title}_{i}_{pick}"):
                 try:
                     blob, ctype = _fetch_private_file(url)
-                    shown = False
-                    if ctype.startswith("image/"):
-                        if _is_previewable_image(blob):
-                            st.image(blob, use_container_width=True)
-                            shown = True
-                        else:                   # e.g. iPhone HEIC photos or a damaged file
-                            st.caption("This image can't be previewed here — download it instead.")
-                    if not shown:
-                        st.download_button(f"Download file {i}", blob, file_name=f"{title.lower()}_{i}",
-                                           key=f"evd_{title}_{i}_{pick}")
+                    _preview(blob, url)
+                    st.download_button(f"Download file {i}", blob, file_name=url.rsplit("/", 1)[-1] or f"file_{i}",
+                                       key=f"evd_{title}_{i}_{pick}")
                 except RuntimeError as e:
                     st.error(str(e))
         else:
