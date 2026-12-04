@@ -71,8 +71,11 @@ def _load() -> pd.DataFrame:
         df["lon"] = pd.to_numeric(df["longitude"], errors="coerce")
         df["n_photos"] = df["photo_links"].map(lambda v: len(_links(v)))
         df["n_attendance"] = df["attendance_links"].map(lambda v: len(_links(v)))
+        for c in ("cap_links", "report_links", "other_links"):
+            df[c] = ""
         frames.append(df[["activity", "facility", "date", "submitted_by", "lat", "lon", "gps_accuracy_m",
-                          "photo_links", "attendance_links", "n_photos", "n_attendance"]])
+                          "photo_links", "attendance_links", "cap_links", "report_links", "other_links",
+                          "n_photos", "n_attendance"]])
     # Files an admin attached from "Edit & evidence" (visits and RDQA assessments): one row per visit
     try:
         ev = gsheets.get_all("VisitEvidence")
@@ -85,13 +88,19 @@ def _load() -> pd.DataFrame:
                 ev[c] = ""
         rows = []
         for (act, ref, fac, vd), g in ev.groupby(["activity", "visit_ref", "facility", "visit_date"], dropna=False):
-            photos = [str(x) for x, k in zip(g["link"], g["kind"]) if k == "Photo" and str(x).strip()]
-            others = [str(x) for x, k in zip(g["link"], g["kind"]) if k != "Photo" and str(x).strip()]
+            def pick(*kinds):
+                return [str(x) for x, k in zip(g["link"], g["kind"]) if k in kinds and str(x).strip()]
+            photos, att = pick("Photo"), pick("Attendance list")
+            cap, rep = pick("Corrective Action Plan (CAP)"), pick("Mentorship report")
+            oth = pick("Supporting document", "Other") + [str(x) for x, k in zip(g["link"], g["kind"])
+                                                          if k not in ("Photo", "Attendance list", "Corrective Action Plan (CAP)",
+                                                                       "Mentorship report", "Supporting document", "Other") and str(x).strip()]
             rows.append({"activity": "RDQA" if act == "RDQA" else "Visit (support supervision)", "facility": fac,
                          "date": str(vd)[:10], "submitted_by": ", ".join(sorted({str(u) for u in g["uploaded_by"] if str(u)})),
                          "lat": float("nan"), "lon": float("nan"), "gps_accuracy_m": "",
-                         "photo_links": "|".join(photos), "attendance_links": "|".join(others),
-                         "n_photos": len(photos), "n_attendance": len(others)})
+                         "photo_links": "|".join(photos), "attendance_links": "|".join(att),
+                         "cap_links": "|".join(cap), "report_links": "|".join(rep), "other_links": "|".join(oth),
+                         "n_photos": len(photos), "n_attendance": len(att)})
         if rows:
             frames.append(pd.DataFrame(rows))
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
@@ -161,8 +170,17 @@ with c2:
     if pd.notna(row["lat"]):
         st.map(pd.DataFrame({"latitude": [row["lat"]], "longitude": [row["lon"]]}), zoom=15, height=200)
 
-for title, cell in (("Attendance lists and documents", row["attendance_links"]), ("Photos", row["photo_links"])):
+for title, cell in (("Attendance lists", row["attendance_links"]),
+                    ("Corrective Action Plans (CAP)", row["cap_links"]),
+                    ("Mentorship reports", row["report_links"]),
+                    ("Other documents", row["other_links"]),
+                    ("Photos", row["photo_links"])):
     links = _links(cell)
+    if not links and title in ("Corrective Action Plans (CAP)", "Mentorship reports", "Other documents"):
+        if title != "Other documents":
+            st.markdown(f"**{title}** (0)")
+            st.caption("None attached.")
+        continue                      # "Other documents" is only shown when something is there
     st.markdown(f"**{title}** ({len(links)})")
     if not links:
         st.caption("None attached.")

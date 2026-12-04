@@ -165,7 +165,7 @@ with tab_ev:
     else:
         st.caption(f"Files are saved to {storage.describe()}, under {('VISIT' if main2 == 'VisitTools' else 'RDQA')} / {fac2} / {date2}.")
         c1, c2 = st.columns(2)
-        ekind = c1.selectbox("What is it?", ["Photo", "Attendance list", "Supporting document", "Other"], key="ev_type")
+        ekind = c1.selectbox("What is it?", ["Photo", "Attendance list", "Corrective Action Plan (CAP)", "Mentorship report", "Supporting document", "Other"], key="ev_type")
         desc = c2.text_input("Description (optional)", key="ev_desc")
         files = st.file_uploader("Choose files", accept_multiple_files=True, key="ev_files",
                                  type=ALLOWED)
