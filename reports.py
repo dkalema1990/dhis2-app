@@ -36,7 +36,7 @@ def load(gsheets) -> dict:
                               ("actions", "VisitActions"), ("ipi", "VisitIPI"), ("routine", "VisitRoutine"),
                               ("followup", "VisitFollowUp"), ("systems", "VisitSystems"),
                               ("indicators", "VisitIndicators"), ("session", "VisitSession"),
-                              ("status", "ActionStatus"), ("ssm", "SSM")]}
+                              ("status", "ActionStatus"), ("ssm", "SSM"), ("evidence", "VisitEvidence")]}
     d["ach"] = gsheets.get_published_achievement_data()
     d["comp"] = comp.get_assessments()
     return d
@@ -325,6 +325,16 @@ def facility_visit(d: dict, visit_ref: str, today: date | None = None, same_day_
     vt_ = visit_team(d, visit_ref, same_day_teams)
     rep["team"], rep["team_refs"] = vt_["team"], vt_["refs"]
 
+    ev = _df(d.get("evidence"))
+    if not ev.empty and "link" in ev.columns:
+        kid = str(h.get("kobo_id", "")).strip()
+        hit = (ev["kobo_id"].astype(str).str.strip() == kid) if kid and "kobo_id" in ev.columns else False
+        by_ref = (ev["visit_ref"].astype(str) == str(visit_ref)) & (ev["facility"].astype(str) == fac)
+        ev = ev[(hit | by_ref) & (ev["activity"].astype(str) != "RDQA")]
+        ev = ev[ev["link"].astype(str).str.strip() != ""]
+    rep["evidence"] = ev[["kind", "description", "link"]].reset_index(drop=True) if not ev.empty else pd.DataFrame(columns=["kind", "description", "link"])
+    rep["attendance_files"] = [str(x) for x, k in zip(rep["evidence"]["link"], rep["evidence"]["kind"]) if k == "Attendance list"]
+
     att = _for_visit(d.get("att"), visit_ref)
     rep["attendance"] = pd.DataFrame({"Name": att.get("fullname"), "Cadre": att.get("cadre"), "Phone": att.get("phone")}) if not att.empty else pd.DataFrame(columns=["Name", "Cadre", "Phone"])
 
@@ -412,10 +422,11 @@ def facility_visit(d: dict, visit_ref: str, today: date | None = None, same_day_
         nteams = len(rep["team_refs"])
         parts.append(f"The visit to {fac} on {vdate} was conducted by {', '.join(rep['team']['Name'])}"
                      + (f" ({nteams} teams)" if nteams > 1 else "") + (f" ({h.get('visit_type')})" if h.get("visit_type") else "")
-                     + (f"; {len(rep['attendance']) or h.get('attendee_count', '')} attended." if str(len(rep["attendance"]) or h.get("attendee_count", "")) not in ("", "0") else "."))
+                     + (f"; {len(rep['attendance']) or h.get('attendee_count', '')} attended." if str(len(rep["attendance"]) or h.get("attendee_count", "")) not in ("", "0")
+                        else ("; an attendance list was attached." if rep["attendance_files"] else ".")))
     else:
         who = f"{h.get('assessor', '').strip() or 'The team'}"
-        parts.append(f"{who} visited {fac} on {vdate}" + (f" ({h.get('visit_type')})" if h.get("visit_type") else "") + (f"; {n_att} attended." if str(n_att) not in ("", "0") else "."))
+        parts.append(f"{who} visited {fac} on {vdate}" + (f" ({h.get('visit_type')})" if h.get("visit_type") else "") + (f"; {n_att} attended." if str(n_att) not in ("", "0") else ("; an attendance list was attached." if rep["attendance_files"] else ".")))
     if rep["competency_avg"] is not None:
         nw = rep["competency"]["Health worker"].nunique()
         parts.append(f"{nw} health worker(s) were assessed across {rep['competency']['Topic'].nunique()} topic(s); the average competency score was "
@@ -883,8 +894,36 @@ def _write_report(doc, rep: dict):
         _heading(doc, "IPI milestone mapping"); _add_table(doc, rep["ipi"])
     if not rep["routine"].empty:
         _heading(doc, "Routine indicators"); _add_table(doc, rep["routine"])
-    if not rep["attendance"].empty:
-        _heading(doc, "Attendance"); _add_table(doc, rep["attendance"])
+    if not rep["attendance"].empty or rep["attendance_files"]:
+        _heading(doc, "Attendance")
+        if not rep["attendance"].empty:
+            _add_table(doc, rep["attendance"])
+        if rep["attendance_files"]:
+            _text(doc, f"Attendance list attached: {len(rep['attendance_files'])} file(s).", italic=True, color=GREY)
+            for url in rep["attendance_files"]:
+                _embed_or_list(doc, url)
+    other = rep["evidence"][rep["evidence"]["kind"] != "Attendance list"] if not rep["evidence"].empty else rep["evidence"]
+    if not other.empty:
+        _heading(doc, "Attachments")
+        _add_table(doc, pd.DataFrame({"Type": other["kind"], "Description": other["description"],
+                                      "File": [str(u).rsplit("/", 1)[-1] for u in other["link"]]}))
+
+
+def _embed_or_list(doc, url: str):
+    """Put an attendance-list photo into the report; PDFs, Word and Excel files are listed by name
+    (they open from the Visit evidence page)."""
+    name = str(url).rsplit("/", 1)[-1]
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext in ("jpg", "jpeg", "png"):
+        try:
+            import io as _io
+            import storage
+            blob, _ = storage.fetch_file(url)
+            doc.add_picture(_io.BytesIO(blob), width=_cm(PAGE_W_CM * 0.8))
+            return
+        except Exception:
+            pass
+    _text(doc, f"File: {name}", color=GREY)
 
 
 def _cm(x):

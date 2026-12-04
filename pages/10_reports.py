@@ -118,9 +118,12 @@ with t1:
                                            ("Competencies most often not yet met", "gaps"), ("Facility systems gaps", "systems_gaps"),
                                            ("Data verification", "indicators"), ("Root cause analysis", "rca"), ("Action plan agreed", "actions"),
                                            ("Follow-up of previous actions", "followup"), ("Previous action plan - status now", "previous_plan"),
-                                           ("IPI milestone mapping", "ipi"), ("Routine indicators", "routine"), ("Attendance", "attendance")]:
+                                           ("IPI milestone mapping", "ipi"), ("Routine indicators", "routine"), ("Attendance", "attendance"),
+                                           ("Attachments", "evidence")]:
                             df = rep[key]
                             st.markdown(f"**{title}** ({len(df)})")
+                            if key == "attendance" and rep["attendance_files"]:
+                                st.caption(f"{len(rep['attendance_files'])} attendance list file(s) attached; they go into the Word report.")
                             if key == "previous_plan" and df.empty:
                                 st.caption("No previous action plan for this facility.")
                             elif key in ("team", "competency", "actions") or not df.empty:
