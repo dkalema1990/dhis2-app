@@ -76,33 +76,66 @@ def _load() -> pd.DataFrame:
         frames.append(df[["activity", "facility", "date", "submitted_by", "lat", "lon", "gps_accuracy_m",
                           "photo_links", "attendance_links", "cap_links", "report_links", "other_links",
                           "n_photos", "n_attendance"]])
-    # Files an admin attached from "Edit & evidence" (visits and RDQA assessments): one row per visit
-    try:
-        ev = gsheets.get_all("VisitEvidence")
-    except RuntimeError:
-        ev = pd.DataFrame()
+    # Visits and RDQA assessments captured in Kobo, plus the files an admin attached from "Edit & evidence".
+    # Both appear on ONE row per visit, so everything about a visit is in one place.
+    def _g(name):
+        try:
+            d = gsheets.get_all(name)
+        except RuntimeError:
+            return pd.DataFrame()
+        return d.copy().fillna("") if not d.empty else d
+
+    EMPTY = {"photo_links": [], "attendance_links": [], "cap_links": [], "report_links": [], "other_links": []}
+    base = {}                                   # (label, kobo_id) -> row
+    extra_rows = []
+
+    def _add(label, r, att):
+        lat = lon = float("nan"); acc = ""
+        loc = str(r.get("location", "")).split()
+        if len(loc) >= 2:
+            try:
+                lat, lon = float(loc[0]), float(loc[1]); acc = loc[3] if len(loc) > 3 else ""
+            except ValueError:
+                pass
+        row = {"activity": label, "facility": r.get("facility", ""), "date": str(r.get("visit_date", ""))[:10],
+               "submitted_by": r.get("assessor", "") or r.get("lead_mentor", ""), "lat": lat, "lon": lon,
+               "gps_accuracy_m": acc, "visit_ref": str(r.get("visit_ref", "")),
+               **{k: list(v) for k, v in EMPTY.items()}}
+        row["attendance_links"] = _links(att)
+        base[(label, str(r.get("kobo_id", "")).strip())] = row
+
+    for name, label in (("VisitTools", "Visit (support supervision)"), ("DQAVisit", "RDQA")):
+        d = _g(name)
+        for _, r in d.iterrows() if not d.empty else []:
+            _add(label, r, r.get("attendance_upload_links", ""))
+
+    ev = _g("VisitEvidence")
+    KIND = {"Photo": "photo_links", "Attendance list": "attendance_links",
+            "Corrective Action Plan (CAP)": "cap_links", "Mentorship report": "report_links"}
     if not ev.empty:
-        ev = ev.copy().fillna("")
-        for c in ("activity", "visit_ref", "facility", "visit_date", "kind", "link", "uploaded_by"):
+        for c in ("activity", "visit_ref", "facility", "visit_date", "kind", "link", "uploaded_by", "kobo_id"):
             if c not in ev.columns:
                 ev[c] = ""
-        rows = []
-        for (act, ref, fac, vd), g in ev.groupby(["activity", "visit_ref", "facility", "visit_date"], dropna=False):
-            def pick(*kinds):
-                return [str(x) for x, k in zip(g["link"], g["kind"]) if k in kinds and str(x).strip()]
-            photos, att = pick("Photo"), pick("Attendance list")
-            cap, rep = pick("Corrective Action Plan (CAP)"), pick("Mentorship report")
-            oth = pick("Supporting document", "Other") + [str(x) for x, k in zip(g["link"], g["kind"])
-                                                          if k not in ("Photo", "Attendance list", "Corrective Action Plan (CAP)",
-                                                                       "Mentorship report", "Supporting document", "Other") and str(x).strip()]
-            rows.append({"activity": "RDQA" if act == "RDQA" else "Visit (support supervision)", "facility": fac,
-                         "date": str(vd)[:10], "submitted_by": ", ".join(sorted({str(u) for u in g["uploaded_by"] if str(u)})),
-                         "lat": float("nan"), "lon": float("nan"), "gps_accuracy_m": "",
-                         "photo_links": "|".join(photos), "attendance_links": "|".join(att),
-                         "cap_links": "|".join(cap), "report_links": "|".join(rep), "other_links": "|".join(oth),
-                         "n_photos": len(photos), "n_attendance": len(att)})
-        if rows:
-            frames.append(pd.DataFrame(rows))
+        for _, e in ev.iterrows():
+            label = "RDQA" if e["activity"] == "RDQA" else "Visit (support supervision)"
+            key = (label, str(e["kobo_id"]).strip())
+            if key not in base:
+                _add(label, {"facility": e["facility"], "visit_date": e["visit_date"], "kobo_id": e["kobo_id"],
+                             "visit_ref": e["visit_ref"], "assessor": e["uploaded_by"]}, "")
+                if not key[1]:                                   # no Kobo ID: group by visit reference instead
+                    key = (label, f"{e['visit_ref']}|{e['facility']}|{e['visit_date']}")
+                    base[key] = base.pop((label, ""))
+            if str(e["link"]).strip():
+                base[key][KIND.get(e["kind"], "other_links")].append(str(e["link"]).strip())
+    for row in base.values():
+        if not any(row[k] for k in EMPTY) and row["activity"].startswith("Visit"):
+            pass                                  # visits with nothing attached still appear (shows "None attached")
+        row["n_photos"], row["n_attendance"] = len(row["photo_links"]), len(row["attendance_links"])
+        for k in EMPTY:
+            row[k] = "|".join(row[k])
+        extra_rows.append(row)
+    if extra_rows:
+        frames.append(pd.DataFrame(extra_rows).drop(columns=["visit_ref"]))
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
