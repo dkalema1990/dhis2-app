@@ -9,3 +9,5 @@ streamlit-geolocation
 python-docx
 matplotlib
 streamlit[pdf]
+pypdfium2
+streamlit[pdf]

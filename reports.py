@@ -901,29 +901,85 @@ def _write_report(doc, rep: dict):
         if rep["attendance_files"]:
             _text(doc, f"Attendance list attached: {len(rep['attendance_files'])} file(s).", italic=True, color=GREY)
             for url in rep["attendance_files"]:
-                _embed_or_list(doc, url)
+                _embed_file(doc, url)
     other = rep["evidence"][rep["evidence"]["kind"] != "Attendance list"] if not rep["evidence"].empty else rep["evidence"]
     if not other.empty:
         _heading(doc, "Attachments")
-        _add_table(doc, pd.DataFrame({"Type": other["kind"], "Description": other["description"],
-                                      "File": [str(u).rsplit("/", 1)[-1] for u in other["link"]]}))
+        # CAP and Mentorship report first, then other documents, then photos
+        order = {"Corrective Action Plan (CAP)": 0, "Mentorship report": 1, "Photo": 3}
+        for _, e in sorted(other.iterrows(), key=lambda kv: order.get(kv[1]["kind"], 2)):
+            _embed_file(doc, str(e["link"]), f"{e['kind']}" + (f" - {e['description']}" if str(e["description"]).strip() else ""))
 
 
-def _embed_or_list(doc, url: str):
-    """Put an attendance-list photo into the report; PDFs, Word and Excel files are listed by name
-    (they open from the Visit evidence page)."""
+_FILE_CACHE: dict = {}
+
+
+def _fetch_attachment(url: str) -> bytes:
+    if url not in _FILE_CACHE:
+        import storage
+        _FILE_CACHE[url] = storage.fetch_file(url)[0]
+    return _FILE_CACHE[url]
+
+
+def _pil_to_bytes(im) -> bytes:
+    import io as _io
+    out = _io.BytesIO(); im.convert("RGB").save(out, "JPEG", quality=80); return out.getvalue()
+
+
+def _embed_picture(doc, blob: bytes, width_cm: float):
+    import io as _io
+    try:                                              # shrink big photos so the Word file stays small
+        from PIL import Image, ImageOps
+        im = ImageOps.exif_transpose(Image.open(_io.BytesIO(blob)))
+        im.thumbnail((1600, 1600))
+        blob = _pil_to_bytes(im)
+    except Exception:
+        pass
+    doc.add_picture(_io.BytesIO(blob), width=_cm(width_cm))
+
+
+def _embed_file(doc, url: str, label: str = ""):
+    """Put an attachment INTO the report: photos as pictures, PDFs as page images (first 4 pages),
+    Word files as their text, Excel/CSV as a table. Anything that can't be shown is listed by name."""
+    import io as _io
     name = str(url).rsplit("/", 1)[-1]
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    if ext in ("jpg", "jpeg", "png"):
-        try:
-            import io as _io
-            import storage
-            blob, _ = storage.fetch_file(url)
-            doc.add_picture(_io.BytesIO(blob), width=_cm(PAGE_W_CM * 0.8))
+    if label:
+        _text(doc, label, italic=True, color=GREY, after=2)
+    try:
+        blob = _fetch_attachment(url)
+        if ext in ("jpg", "jpeg", "png", "webp"):
+            _embed_picture(doc, blob, PAGE_W_CM * 0.75)
             return
-        except Exception:
-            pass
-    _text(doc, f"File: {name}", color=GREY)
+        if ext == "pdf":
+            import pypdfium2 as pdfium
+            pdf = pdfium.PdfDocument(blob)
+            for i in range(min(len(pdf), 4)):
+                _embed_picture(doc, _pil_to_bytes(pdf[i].render(scale=1.4).to_pil()), PAGE_W_CM * 0.85)
+            if len(pdf) > 4:
+                _text(doc, f"({len(pdf) - 4} more page(s) in {name}; open it from the Visit evidence page.)", italic=True, color=GREY)
+            return
+        if ext == "docx":
+            import docx as _docx
+            d = _docx.Document(_io.BytesIO(blob))
+            n = 0
+            for para in d.paragraphs:
+                if para.text.strip():
+                    _text(doc, para.text, size=9); n += 1
+                if n >= 60:
+                    _text(doc, "(shortened - open the file for the rest)", italic=True, color=GREY); break
+            for t in d.tables[:3]:
+                if len(t.rows) > 1:
+                    _add_table(doc, pd.DataFrame([[c.text for c in r.cells] for r in t.rows[1:41]],
+                                                 columns=[c.text or f"Col {i + 1}" for i, c in enumerate(t.rows[0].cells)]))
+            return
+        if ext in ("xlsx", "xls", "csv"):
+            df = pd.read_csv(_io.BytesIO(blob)) if ext == "csv" else pd.read_excel(_io.BytesIO(blob))
+            _add_table(doc, df.head(40).astype(str).replace("nan", ""))
+            return
+    except Exception:
+        pass
+    _text(doc, f"File: {name} (open it from the Visit evidence page)", color=GREY)
 
 
 def _cm(x):

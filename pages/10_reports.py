@@ -128,6 +128,9 @@ with t1:
                                 st.caption("No previous action plan for this facility.")
                             elif key in ("team", "competency", "actions") or not df.empty:
                                 _show(df)
+                        if not rep["evidence"].empty:
+                            import preview
+                            preview.viewer(rep["evidence"], f"rpv_{rep['ref']}")
 
 # ---- 2. performance and visits ----------------------------------------------------------
 with t2:
