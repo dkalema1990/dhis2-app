@@ -1097,7 +1097,11 @@ for _, row in summary.iterrows():
                 st.session_state["selected_facility"] = facility
                 st.session_state["selected_data_element"] = de_for_action
                 st.session_state["selected_action"] = action
-                st.switch_page(page)
+                try:
+                    st.switch_page(page)
+                except StreamlitAPIException:
+                    # the in-app form was hidden from the sidebar: use the Kobo form instead
+                    st.info("This in-app form has been retired. Use the **Open Kobo** button for this activity.")
 
             btn_type = lambda action: "primary" if action == rec else "secondary"
             # Every activity always has its in-app button. If a Kobo web-form link is configured for
@@ -1127,9 +1131,9 @@ for _, row in summary.iterrows():
                             st.session_state.pop(_k, None)
                         try:
                             route("SSM", "pages/6_competency.py")
-                        except StreamlitAPIException:        # competency page isn't in the sidebar yet
+                        except StreamlitAPIException:        # competency page isn't in the sidebar
                             st.session_state.pop("visit_flow", None)
-                            route("SSM", _page)
+                            route("SSM", _page)                  # shows the "use Kobo" note if this page is hidden too
                     else:
                         route(_act, _page)
                 if _act == "SSM" and "TOOLS" in _step_keys:
