@@ -9,6 +9,27 @@ import auth
 import gsheets
 import kobo
 import competency as comp
+import mentorship
+
+# % competent colours (the tool's ratings): Green >= 85, Amber 70-84, Red < 70
+_BG = {"Green": "background-color:#C6EFCE;color:#006100", "Amber": "background-color:#FFEB9C;color:#7F6000",
+       "Red": "background-color:#FFC7CE;color:#9C0006"}
+_FG = {"Green": "#3fa54a", "Amber": "#e0a400", "Red": "#e05252"}
+
+
+def _pct_bg(v):
+    return _BG.get(mentorship.rating(v), "")
+
+
+def _paint(df, cols):
+    stl = df.style
+    return (stl.map if hasattr(stl, "map") else stl.applymap)(_pct_bg, subset=cols)
+
+
+def _announce(text, pct):
+    """A message coloured by the rating of the % competent it reports."""
+    r = mentorship.rating(pct)
+    (st.success if r == "Green" else st.warning if r == "Amber" else st.error if r == "Red" else st.info)(text)
 
 auth.require_login()
 auth.sidebar_user_badge()
@@ -101,8 +122,9 @@ with tab_assess:
     n = st.session_state.get("comp_form_n", 0)          # bumping this resets the form after a save
     last = st.session_state.pop("comp_last", None)
     if last:
-        st.success(f"Saved: **{last['mentee']}** — {last['area']} ({last['type']}): "
-                   f"**{last['pct']}% competent** ({last['competent']} of {last['scored']} items).")
+        _announce(f"Saved: **{last['mentee']}** — {last['area']} ({last['type']}): "
+                  f"**{last['pct']}% competent** ({last['competent']} of {last['scored']} items) — {mentorship.rating(last['pct'])}.",
+                  last["pct"])
         if last["gaps"]:
             st.markdown("**Focus areas for mentorship** (scored below competent) — copy these into the "
                         "Support Supervision form's mentorship / recommendations:")
@@ -147,8 +169,8 @@ with tab_assess:
                 base = s[s["assessment_type"] == comp.TYPE_LABEL["baseline"]]
                 if not base.empty:
                     b = base.sort_values("date_dt").iloc[0]
-                    st.info(f"Baseline for {b['mentee_name']} in {area} ({b['assessment_date']}): "
-                            f"**{b['pct_competent']}% competent** ({b['competent']} of {b['scored']}).")
+                    _announce(f"Baseline for {b['mentee_name']} in {area} ({b['assessment_date']}): "
+                              f"**{b['pct_competent']}% competent** ({b['competent']} of {b['scored']}).", b["pct_competent"])
                 elif atype == comp.TYPE_LABEL["follow_up"]:
                     st.warning("No baseline found for this health worker in this service area. You can still save "
                                "this, but there's nothing to compare it with yet.")
@@ -265,8 +287,9 @@ with tab_results:
             st.subheader("Assessments")
             show = summ[["assessment_date", "facility", "mentee_name", "cadre", "service_area", "assessment_type",
                          "pct_competent", "competent", "scored", "gaps", "assessor", "visit_ref"]]
-            st.dataframe(show, hide_index=True, use_container_width=True,
+            st.dataframe(_paint(show, ["pct_competent"]), hide_index=True, use_container_width=True,
                          column_config={"pct_competent": st.column_config.NumberColumn("% competent", format="%.1f%%")})
+            st.caption("Colours: 🟩 85% and above · 🟨 70–84% · 🟥 below 70%.")
 
             st.subheader("Progress: baseline vs follow-up")
             prog = comp.progress(summ)
@@ -274,7 +297,8 @@ with tab_results:
             if both.empty:
                 st.info("No health worker has both a baseline and a follow-up yet.")
             else:
-                st.dataframe(prog, hide_index=True, use_container_width=True, column_config={
+                st.dataframe(_paint(prog, ["baseline_pct", "followup_pct"]), hide_index=True,
+                             use_container_width=True, column_config={
                     "baseline_pct": st.column_config.NumberColumn("baseline %", format="%.1f"),
                     "followup_pct": st.column_config.NumberColumn("follow-up %", format="%.1f"),
                     "change": st.column_config.NumberColumn("change (pts)", format="%+.1f")})
@@ -295,9 +319,10 @@ with tab_results:
             if wk.empty:
                 st.info("Nothing scored in this service area yet.")
             else:
-                fig2 = px.bar(wk.iloc[::-1], x="pct_competent", y="competency", orientation="h",
-                              hover_data=["assessed", "competent"], labels={"pct_competent": "% of health workers competent", "competency": ""})
-                fig2.update_traces(marker_color="#e05252")
+                wk = wk.assign(rating=wk["pct_competent"].map(mentorship.rating))
+                fig2 = px.bar(wk.iloc[::-1], x="pct_competent", y="competency", orientation="h", color="rating",
+                              color_discrete_map=_FG, hover_data=["assessed", "competent"],
+                              labels={"pct_competent": "% of health workers competent", "competency": "", "rating": ""})
                 fig2.update_layout(height=max(300, 42 * len(wk)), margin=dict(l=10, r=10, t=10, b=10), xaxis_range=[0, 100])
                 st.plotly_chart(fig2, use_container_width=True)
                 st.caption("Based on each health worker's most recent assessment — a good guide to what to mentor on.")
