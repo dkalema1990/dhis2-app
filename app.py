@@ -77,7 +77,7 @@ else:
     dqa1_page = st.Page("pages/11_dqa.py", title="DQA", icon="🔎")
     evidence_page = st.Page("pages/7_visit_evidence.py", title="Visit Evidence", icon="📍")
     manage_page = st.Page("pages/12_manage_records.py", title="Edit & evidence", icon="🛠️")
-    pages = [home_page, facility_page, dqa_page, ssm_page, lv_page, competency_page, activities_page, account_page, visit_tools_page, reports_page, dqa1_page, evidence_page, manage_page]
+    pages = [home_page, facility_page, competency_page, activities_page, account_page, visit_tools_page, reports_page, dqa1_page, evidence_page, manage_page]
 
 nav = st.navigation(pages)
 nav.run()
