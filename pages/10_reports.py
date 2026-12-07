@@ -192,6 +192,9 @@ with t3:
         st.divider()
         st.subheader("Report for each health worker")
         st.caption("Every competency question with the worker's score, baseline against follow-up, and the focus areas for mentorship.")
+        st.write("rp module:", rp.__file__)
+        st.write("has staff_list:", hasattr(rp, "staff_list"))
+        st.write([n for n in dir(rp) if "staff" in n.lower()])
         sl = rp.staff_list(D)
         if f_opt != "All":
             sl = sl[sl["Facility"] == f_opt]
