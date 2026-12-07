@@ -235,10 +235,15 @@ with t3:
 
 # ---- 4. action plan tracker -------------------------------------------------------------
 with t4:
-    at_ = rp.action_tracker(D)
+    _all = rp.action_tracker(D)
+    _facs = sorted(_all["actions"]["Facility"].astype(str).unique()) if not _all["actions"].empty else []
+    fac_pick = st.multiselect("Facility (leave empty for all facilities)", _facs, key="ra_fac") if _facs else []
+    at_ = rp.action_tracker(D, facilities=fac_pick) if fac_pick else _all
     tt = at_["totals"]
+    _scope = ", ".join(fac_pick) if fac_pick else ""
+    _slug = (fac_pick[0].replace(" ", "_") if len(fac_pick) == 1 else ("selected_facilities" if fac_pick else "all_facilities"))
     if not tt["total"]:
-        st.info("No action plans recorded yet.")
+        st.info("No action plans recorded yet." if not fac_pick else "No action plans for the facility chosen.")
     else:
         c = st.columns(4)
         c[0].metric("Actions", tt["total"]); c[1].metric("Done", tt["done"], f"{tt['pct_done']}%", delta_color="off")
@@ -254,14 +259,14 @@ with t4:
         x.markdown("**By facility**"); x.dataframe(at_["by_facility"], hide_index=True, use_container_width=True)
         y.markdown("**By owner**"); y.dataframe(at_["by_owner"], hide_index=True, use_container_width=True)
         inc_done = st.checkbox("Include completed actions in the Word report", value=True, key="ra_inc_done")
-        _word_act = rp.docx_action_tracker(at_, include_done=inc_done)
+        _word_act = rp.docx_action_tracker(at_, include_done=inc_done, scope=_scope)
         _xl_rp_mail_act = rp.to_excel({"Actions": at_["actions"], "By facility": at_["by_facility"], "By owner": at_["by_owner"]})
         _w = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         b1, b2 = st.columns(2)
-        b1.download_button("⬇️ Download Word report", _word_act, file_name="action_plan_tracker.docx", mime=_w,
+        b1.download_button("⬇️ Download Word report", _word_act, file_name=f"action_plan_tracker_{_slug}.docx", mime=_w,
                            key="dl_act_w", use_container_width=True)
-        b2.download_button("⬇️ Download Excel", _xl_rp_mail_act, file_name="action_plan_tracker.xlsx", mime=XLSX,
+        b2.download_button("⬇️ Download Excel", _xl_rp_mail_act, file_name=f"action_plan_tracker_{_slug}.xlsx", mime=XLSX,
                            key="dl_act", use_container_width=True)
-        mailer.panel("rp_mail_act", [("action_plan_tracker.docx", _word_act, _w), ("action_plan_tracker.xlsx", _xl_rp_mail_act, XLSX)],
+        mailer.panel("rp_mail_act", [(f"action_plan_tracker_{_slug}.docx", _word_act, _w), (f"action_plan_tracker_{_slug}.xlsx", _xl_rp_mail_act, XLSX)],
                      "Action plan tracker",
                      "Dear colleagues,\n\nPlease find attached the action plan tracker.\n\nRegards,\n" + st.session_state["user"]["display_name"], "action plan tracker")

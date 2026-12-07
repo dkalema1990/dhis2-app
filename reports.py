@@ -85,9 +85,11 @@ def plans(d: dict, today: date | None = None) -> pd.DataFrame:
     return p
 
 
-def action_tracker(d: dict, today: date | None = None) -> dict:
+def action_tracker(d: dict, today: date | None = None, facilities=None) -> dict:
     """-> {'actions': detail, 'by_facility': summary, 'by_owner': summary, 'totals': dict}"""
     p = plans(d, today)
+    if facilities and not p.empty:
+        p = p[p["facility"].astype(str).isin([str(f) for f in facilities])]
     cols = ["Facility", "Visit date", "Challenge", "Action", "Owner", "Due", "Status", "Overdue by (days)", "Comment"]
     if p.empty:
         empty = pd.DataFrame(columns=cols)
@@ -908,7 +910,7 @@ def _tiles(doc, tiles):
     _para(doc, after=2)
 
 
-def docx_action_tracker(at_: dict, include_done: bool = True, today=None) -> bytes:
+def docx_action_tracker(at_: dict, include_done: bool = True, today=None, scope: str = "") -> bytes:
     tt = at_["totals"]
     today = today or date.today()
     doc = _new_doc()
@@ -919,9 +921,9 @@ def docx_action_tracker(at_: dict, include_done: bool = True, today=None) -> byt
     p = c.paragraphs[0]; p.paragraph_format.space_after = 0
     _run(p, "CORRECTIVE ACTION PLAN TRACKER", size=9, bold=True, color=LIGHT_BLUE)
     p = c.add_paragraph(); p.paragraph_format.space_after = 0
-    _run(p, "Action plan progress", size=21, bold=True, color="FFFFFF")
+    _run(p, scope or "Action plan progress", size=21 if len(scope) < 40 else 15, bold=True, color="FFFFFF")
     p = c.add_paragraph(); p.paragraph_format.space_before = 0
-    _run(p, f"As at {today.strftime('%d %B %Y')}   ·   {tt['total']} actions", size=10, color="DCE6F5")
+    _run(p, f"As at {today.strftime('%d %B %Y')}   ·   {tt['total']} actions" + ("" if not scope else "   ·   Action plan progress"), size=10, color="DCE6F5")
     _para(doc, after=6)
     if not tt["total"]:
         _text(doc, "No action plans recorded yet.", italic=True, color=GREY)
