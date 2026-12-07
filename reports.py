@@ -748,6 +748,67 @@ def docx_facility_reports(reps: list) -> bytes:
 
 
 # ======================================================================
+# Sign-off: "compiled by" is taken from the visit tool, "reviewed by" is filled in by the reviewer
+# ======================================================================
+def compiled_by(d: dict, facilities=None, visit_refs=None, fallback_name: str = "", fallback_date: str = "") -> dict:
+    """Who compiled the information and when, as recorded in the visit tool: the people who conducted the latest
+    visit of each facility (or of the given visit refs) and the date of that visit. -> {'name', 'date'}"""
+    tools = _df(d.get("tools"))
+    refs = list(visit_refs or [])
+    if not refs and not tools.empty:
+        fl = [str(f) for f in facilities] if facilities else sorted(tools["facility"].astype(str).unique())
+        for f in fl:
+            v = visits_for(d, f)
+            if not v.empty:
+                refs.append(str(v.iloc[0]["visit_ref"]))
+    names, dates = [], []
+    for r_ in refs:
+        m = tools[tools["visit_ref"].astype(str) == str(r_)] if not tools.empty else tools
+        if m.empty:
+            continue
+        dates.append(str(m.iloc[0]["visit_date"])[:10])
+        for n in visit_team(d, r_, same_day=True)["team"]["Name"].tolist():
+            if n not in names:
+                names.append(n)
+    if not names and fallback_name:
+        names = _split_names(fallback_name)
+    if not dates and fallback_date:
+        dates = [str(fallback_date)[:10]]
+    dates = [x for x in dates if x and x != "nan"]
+    return {"name": ", ".join(names), "date": max(dates) if dates else ""}
+
+
+def signoff_frame(compiled: dict, reviewed: dict | None) -> pd.DataFrame:
+    rv = reviewed or {}
+    return pd.DataFrame([
+        {"": "Compiled by", "Name": compiled.get("name", ""), "Cadre": "", "Date": compiled.get("date", "")},
+        {"": "Reviewed by", "Name": rv.get("name", ""), "Cadre": rv.get("cadre", ""), "Date": rv.get("date", "")}])
+
+
+def _signoff(doc, compiled: dict, reviewed: dict | None):
+    """A two-box sign-off block at the end of a report."""
+    from docx.shared import Pt
+    rv = reviewed or {}
+    _heading(doc, "Sign-off")
+    t = doc.add_table(rows=1, cols=2)
+    _table_style(t, borders="all", pad=(120, 120, 160, 160), widths_cm=[PAGE_W_CM / 2] * 2)
+    boxes = (("COMPILED BY", [("Name", compiled.get("name", "")), ("Date", compiled.get("date", ""))]),
+             ("REVIEWED BY", [("Name", rv.get("name", "")), ("Cadre", rv.get("cadre", "")), ("Date", rv.get("date", ""))]))
+    for cell, (title, rows) in zip(t.rows[0].cells, boxes):
+        cell.text = ""
+        p = cell.paragraphs[0]; p.paragraph_format.space_after = Pt(4)
+        _run(p, title, size=8, bold=True, color=GREY)
+        for label, val in rows:
+            p = cell.add_paragraph(); p.paragraph_format.space_after = Pt(3)
+            _run(p, f"{label}:  ", size=9.5, bold=True, color=NAVY)
+            _run(p, str(val) if str(val).strip() else "_" * 28, size=10)
+        p = cell.add_paragraph(); p.paragraph_format.space_before = Pt(8); p.paragraph_format.space_after = Pt(0)
+        _run(p, "Signature:  ", size=9.5, bold=True, color=NAVY); _run(p, "_" * 24, size=10)
+    _table_style(t, borders="all", pad=(120, 120, 160, 160), widths_cm=[PAGE_W_CM / 2] * 2)
+    _para(doc, after=2)
+
+
+# ======================================================================
 # Competency report for each health worker: their score on every competency question
 # ======================================================================
 def staff_list(d: dict) -> pd.DataFrame:
@@ -774,6 +835,9 @@ def staff_competency(d: dict, facility: str, mentee: str) -> dict:
     out["name"] = c["mentee_name"].iloc[0]; out["facility"] = c["facility"].iloc[0]
     out["cadre"] = str(c["cadre"].iloc[0]); out["unit"] = str(c["unit"].iloc[0]) if "unit" in c.columns else ""
     summ = comp.summarize(c)
+    last = c.sort_values("date_dt").iloc[-1]
+    out["compiled"] = compiled_by(d, visit_refs=[str(last.get("visit_ref", ""))] if str(last.get("visit_ref", "")).strip() else None,
+                                  fallback_name=str(last.get("assessor", "")), fallback_date=str(last.get("assessment_date", "")))
     for topic, ts in c.groupby("service_area", sort=True):
         s_t = summ[summ["service_area"] == topic].sort_values("date_dt")
         ids = list(s_t["assessment_id"])
@@ -813,7 +877,7 @@ def staff_competency(d: dict, facility: str, mentee: str) -> dict:
     return out
 
 
-def staff_excel(staff: list) -> bytes:
+def staff_excel(staff: list, reviewed: dict | None = None) -> bytes:
     summ, long = [], []
     for s_ in staff:
         for t in s_["topics"]:
@@ -825,6 +889,8 @@ def staff_excel(staff: list) -> bytes:
             it.insert(0, "Topic", t["topic"]); it.insert(0, "Health worker", s_["name"]); it.insert(0, "Facility", s_["facility"])
             long.append(it)
     sheets = {"Summary": pd.DataFrame(summ)}
+    so = pd.concat([signoff_frame(s_.get("compiled", {}), reviewed).assign(**{"Health worker": s_["name"]}) for s_ in staff], ignore_index=True)
+    sheets["Sign-off"] = so[["Health worker", "", "Name", "Cadre", "Date"]]
     for i, s_ in enumerate(staff):                              # one sheet per health worker with every question
         frames = []
         for t in s_["topics"]:
@@ -834,19 +900,19 @@ def staff_excel(staff: list) -> bytes:
     return to_excel(sheets)
 
 
-def docx_staff_reports(staff: list) -> bytes:
+def docx_staff_reports(staff: list, reviewed: dict | None = None) -> bytes:
     """One Word file: a report per health worker, each starting on a new page."""
     doc = _new_doc()
     _header_footer(doc, "Health worker competency report" if len(staff) == 1 else f"Health worker competency reports ({len(staff)})")
     for i, s_ in enumerate(staff):
         if i:
             doc.add_page_break()
-        _write_staff(doc, s_)
+        _write_staff(doc, s_, reviewed)
     buf = io.BytesIO(); doc.save(buf)
     return buf.getvalue()
 
 
-def _write_staff(doc, s_):
+def _write_staff(doc, s_, reviewed=None):
     t = doc.add_table(rows=1, cols=1)
     _table_style(t, borders="none", pad=(200, 200, 260, 260), widths_cm=[PAGE_W_CM])
     c = t.rows[0].cells[0]; _shade(c, NAVY); c.text = ""
@@ -884,6 +950,7 @@ def _write_staff(doc, s_):
                 p = _para(doc, after=1); _run(p, "•  " + g, size=9.5)
         if t["comments"]:
             _text(doc, "Assessor comments: " + " | ".join(t["comments"][:5]), italic=True, color=GREY, size=9)
+    _signoff(doc, s_.get("compiled", {}), reviewed)
 
 
 # ======================================================================
@@ -910,7 +977,8 @@ def _tiles(doc, tiles):
     _para(doc, after=2)
 
 
-def docx_action_tracker(at_: dict, include_done: bool = True, today=None, scope: str = "") -> bytes:
+def docx_action_tracker(at_: dict, include_done: bool = True, today=None, scope: str = "",
+                        compiled: dict | None = None, reviewed: dict | None = None) -> bytes:
     tt = at_["totals"]
     today = today or date.today()
     doc = _new_doc()
@@ -962,6 +1030,7 @@ def docx_action_tracker(at_: dict, include_done: bool = True, today=None, scope:
             _text(doc, "None completed yet.", italic=True, color=GREY)
         else:
             _add_table(doc, dn[[c_ for c_ in cols if c_ not in ("Overdue by (days)",)]], max_rows=80)
+    _signoff(doc, compiled or {}, reviewed)
     buf = io.BytesIO(); doc.save(buf)
     return buf.getvalue()
 

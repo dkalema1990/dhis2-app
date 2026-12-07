@@ -161,6 +161,18 @@ with t2:
         mailer.panel("rp_mail_perf", [("performance_and_visits.xlsx", _xl_rp_mail_perf, XLSX)], "Performance and visits summary",
                      "Dear colleagues,\n\nPlease find attached the performance and visits summary.\n\nRegards,\n" + st.session_state["user"]["display_name"], "performance and visits summary")
 
+def _signoff_inputs(key):
+    """Reviewer details typed in by the person reviewing; shared by the competency and action tracker reports."""
+    with st.expander("Review sign-off (reviewed by)", expanded=False):
+        a, b = st.columns(2)
+        nm = a.text_input("Reviewed by (name)", key=f"rv_name_{key}")
+        cd = b.text_input("Cadre", key=f"rv_cadre_{key}")
+        use = st.checkbox("Put a review date on the report (otherwise it is left blank to fill in by hand)", key=f"rv_use_date_{key}")
+        dt = st.date_input("Review date", key=f"rv_date_{key}") if use else None
+        st.caption("'Compiled by' and its date come from the visit tool: the people who conducted the visit, and the visit date.")
+    return {"name": nm.strip(), "cadre": cd.strip(), "date": dt.strftime("%d %b %Y") if dt else ""}
+
+
 # ---- 3. competency ----------------------------------------------------------------------
 with t3:
     cdf = D["comp"]
@@ -207,7 +219,8 @@ with t3:
                 if t_opt != "All":
                     for s_ in staff:
                         s_["topics"] = [t for t in s_["topics"] if t["topic"] == t_opt]
-                _word = rp.docx_staff_reports(staff); _xl = rp.staff_excel(staff)
+                _rev = _signoff_inputs("staff")
+                _word = rp.docx_staff_reports(staff, _rev); _xl = rp.staff_excel(staff, _rev)
                 d1, d2 = st.columns(2)
                 d1.download_button("⬇️ Download Word report", _word, key="dl_staff_w", use_container_width=True,
                                    file_name="health_worker_competency_report.docx",
@@ -259,8 +272,12 @@ with t4:
         x.markdown("**By facility**"); x.dataframe(at_["by_facility"], hide_index=True, use_container_width=True)
         y.markdown("**By owner**"); y.dataframe(at_["by_owner"], hide_index=True, use_container_width=True)
         inc_done = st.checkbox("Include completed actions in the Word report", value=True, key="ra_inc_done")
-        _word_act = rp.docx_action_tracker(at_, include_done=inc_done, scope=_scope)
-        _xl_rp_mail_act = rp.to_excel({"Actions": at_["actions"], "By facility": at_["by_facility"], "By owner": at_["by_owner"]})
+        _rev = _signoff_inputs("act")
+        _comp = rp.compiled_by(D, facilities=fac_pick or None)
+        st.caption(f"Compiled by (from the visit tool): {_comp['name'] or '-'}  ·  {_comp['date'] or '-'}")
+        _word_act = rp.docx_action_tracker(at_, include_done=inc_done, scope=_scope, compiled=_comp, reviewed=_rev)
+        _xl_rp_mail_act = rp.to_excel({"Actions": at_["actions"], "By facility": at_["by_facility"], "By owner": at_["by_owner"],
+                                       "Sign-off": rp.signoff_frame(_comp, _rev)})
         _w = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         b1, b2 = st.columns(2)
         b1.download_button("⬇️ Download Word report", _word_act, file_name=f"action_plan_tracker_{_slug}.docx", mime=_w,
