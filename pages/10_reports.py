@@ -188,6 +188,51 @@ with t3:
         mailer.panel("rp_mail_comp", [("competency_report.xlsx", _xl_rp_mail_comp, XLSX)], "Competency report",
                      "Dear colleagues,\n\nPlease find attached the competency report.\n\nRegards,\n" + st.session_state["user"]["display_name"], "competency report")
 
+        # ---- one report per health worker: their score on every competency question --------------
+        st.divider()
+        st.subheader("Report for each health worker")
+        st.caption("Every competency question with the worker's score, baseline against follow-up, and the focus areas for mentorship.")
+        sl = rp.staff_list(D)
+        if f_opt != "All":
+            sl = sl[sl["Facility"] == f_opt]
+        if sl.empty:
+            st.info("No health workers match the facility chosen above.")
+        else:
+            labels = {i: f"{r['Health worker']} ({r['Cadre']}) · {r['Facility']}" for i, r in sl.iterrows()}
+            pick = st.multiselect("Health workers", list(labels), format_func=lambda i: labels[i], key="rc_staff")
+            if st.checkbox("Select everyone listed", key="rc_staff_all"):
+                pick = list(labels)
+            if pick:
+                staff = [rp.staff_competency(D, sl.loc[i, "Facility"], sl.loc[i, "Health worker"]) for i in pick]
+                if t_opt != "All":
+                    for s_ in staff:
+                        s_["topics"] = [t for t in s_["topics"] if t["topic"] == t_opt]
+                _word = rp.docx_staff_reports(staff); _xl = rp.staff_excel(staff)
+                d1, d2 = st.columns(2)
+                d1.download_button("⬇️ Download Word report", _word, key="dl_staff_w", use_container_width=True,
+                                   file_name="health_worker_competency_report.docx",
+                                   mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                d2.download_button("⬇️ Download Excel", _xl, key="dl_staff_x", file_name="health_worker_competency.xlsx",
+                                   mime=XLSX, use_container_width=True)
+                for s_ in staff:
+                    with st.expander(f"{s_['name']} · {s_['facility']}"):
+                        for t in s_["topics"]:
+                            a = t["assessments"][-1]
+                            st.markdown(f"**{t['topic']}** — latest {a['pct']:.0f}% ({a['rating']})")
+                            if t.get("change_note"):
+                                st.caption(t["change_note"])
+                            def _c(v):
+                                return {"Competent": "background-color:#C6EFCE", "Needs improvement": "background-color:#FFEB9C",
+                                        "Not competent": "background-color:#FFC7CE", "Improved": "background-color:#C6EFCE",
+                                        "Declined": "background-color:#FFC7CE"}.get(v, "")
+                            st.dataframe(t["items"].style.map(_c, subset=list(t["items"].columns[1:])) if hasattr(t["items"].style, "map")
+                                         else t["items"], hide_index=True, use_container_width=True)
+                mailer.panel("rp_mail_staff", [("health_worker_competency_report.docx", _word,
+                             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                             ("health_worker_competency.xlsx", _xl, XLSX)], "Health worker competency report",
+                             "Dear colleagues,\n\nPlease find attached the health worker competency report.\n\nRegards,\n" + st.session_state["user"]["display_name"],
+                             "health worker competency report")
+
 # ---- 4. action plan tracker -------------------------------------------------------------
 with t4:
     at_ = rp.action_tracker(D)

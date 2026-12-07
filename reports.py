@@ -481,7 +481,9 @@ def to_excel(sheets: dict, title: str = "") -> bytes:
 # ---------------------------------------------------------------------
 NAVY, BLUE, LIGHT_BLUE, BAND, LINE, GREY = "1F3A5F", "2F6DB5", "8FB4DE", "F3F6FA", "D5DCE8", "6B7280"
 CHIP = {"Green": ("E3F1DF", "2E7D32"), "Amber": ("FFF1CC", "9A6700"), "Red": ("FBE3E3", "B42318")}
-STATUS_CHIP = {"done": "Green", "partially done": "Amber", "not done": "Red", "not yet reviewed": None}
+STATUS_CHIP = {"done": "Green", "partially done": "Amber", "not done": "Red", "not yet reviewed": None,
+               "competent": "Green", "needs improvement": "Amber", "not competent": "Red",
+               "improved": "Green", "declined": "Red"}
 PAGE_W_CM = 17.0
 
 
@@ -741,6 +743,145 @@ def docx_facility_reports(reps: list) -> bytes:
         _write_report(doc, rep)
     buf = io.BytesIO(); doc.save(buf)
     return buf.getvalue()
+
+
+# ======================================================================
+# Competency report for each health worker: their score on every competency question
+# ======================================================================
+def staff_list(d: dict) -> pd.DataFrame:
+    c = _df(d.get("comp"))
+    if c.empty:
+        return pd.DataFrame(columns=["Facility", "Health worker", "Cadre", "Topics", "Assessments", "Last assessed"])
+    g = c.groupby(["facility_key", "mentee_key"])
+    rows = []
+    for (fk, mk), x in g:
+        rows.append({"Facility": x["facility"].iloc[0], "Health worker": x["mentee_name"].iloc[0], "Cadre": x["cadre"].iloc[0],
+                     "Topics": ", ".join(sorted(x["service_area"].astype(str).unique())),
+                     "Assessments": x["assessment_id"].nunique(),
+                     "Last assessed": str(x["date_dt"].max())[:10]})
+    return pd.DataFrame(rows).sort_values(["Facility", "Health worker"]).reset_index(drop=True)
+
+
+def staff_competency(d: dict, facility: str, mentee: str) -> dict:
+    """One health worker: for each topic, every assessment (baseline / follow-ups) and the score on each question."""
+    c = _df(d.get("comp"))
+    c = c[(c["facility_key"] == _key(facility)) & (c["mentee_key"] == _key(mentee))] if not c.empty else c
+    out = {"facility": facility, "name": mentee, "cadre": "", "unit": "", "topics": []}
+    if c.empty:
+        return out
+    out["name"] = c["mentee_name"].iloc[0]; out["facility"] = c["facility"].iloc[0]
+    out["cadre"] = str(c["cadre"].iloc[0]); out["unit"] = str(c["unit"].iloc[0]) if "unit" in c.columns else ""
+    summ = comp.summarize(c)
+    for topic, ts in c.groupby("service_area", sort=True):
+        s_t = summ[summ["service_area"] == topic].sort_values("date_dt")
+        ids = list(s_t["assessment_id"])
+        if len(ids) > 4:                                   # the baseline and the three most recent
+            ids = ids[:1] + ids[-3:]
+        cols, assess = [], []
+        for aid in ids:
+            a = s_t[s_t["assessment_id"] == aid].iloc[0]
+            label = f"{a['assessment_type']} {str(a['assessment_date'])[:10]}"
+            cols.append((aid, label))
+            assess.append({"label": label, "type": a["assessment_type"], "date": str(a["assessment_date"])[:10],
+                           "pct": a["pct_competent"], "rating": mentorship.rating(a["pct_competent"]),
+                           "assessor": a["assessor"], "scored": int(a["scored"]), "competent": int(a["competent"])})
+        key_col = "item_id" if "item_id" in ts.columns and ts["item_id"].astype(str).str.strip().ne("").any() else "competency"
+        base = ts.drop_duplicates(key_col)[[key_col, "competency"]].reset_index(drop=True)
+        items = base[["competency"]].rename(columns={"competency": "Competency"}).copy()
+        for aid, label in cols:
+            sc = ts[ts["assessment_id"] == aid].drop_duplicates(key_col).set_index(key_col)["score"]
+            items[label] = base[key_col].map(sc).map(lambda v: comp.SCORE_LABEL.get(str(v).strip().upper(), "") if pd.notna(v) else "")
+        latest = items.columns[-1] if len(items.columns) > 1 else None
+        change_note = ""
+        if len(cols) >= 2:                                  # baseline (first) against the latest assessment
+            val = {v: comp.SCORE_VALUE[k] for k, v in comp.SCORE_LABEL.items() if comp.SCORE_VALUE.get(k) is not None}
+            first_c, last_c = cols[0][1], cols[-1][1]
+
+            def _cmp(a, b):
+                x, y = val.get(a), val.get(b)
+                if x is None or y is None:
+                    return "-"
+                return "Improved" if y > x else ("Declined" if y < x else "No change")
+            items["Baseline vs latest"] = [_cmp(a, b) for a, b in zip(items[first_c], items[last_c])]
+            n_up, n_dn = int((items["Baseline vs latest"] == "Improved").sum()), int((items["Baseline vs latest"] == "Declined").sum())
+            change_note = f"{n_up} question(s) improved, {n_dn} declined, {int((items['Baseline vs latest'] == 'No change').sum())} unchanged since {first_c}."
+        gaps = items[items[latest].isin(["Needs improvement", "Not competent"])]["Competency"].tolist() if latest else []
+        cm = ts[ts["comments"].astype(str).str.strip() != ""]["comments"].astype(str).unique().tolist() if "comments" in ts.columns else []
+        out["topics"].append({"topic": topic, "assessments": assess, "items": items, "gaps": gaps, "comments": cm, "change_note": change_note})
+    return out
+
+
+def staff_excel(staff: list) -> bytes:
+    summ, long = [], []
+    for s_ in staff:
+        for t in s_["topics"]:
+            for a in t["assessments"]:
+                summ.append({"Facility": s_["facility"], "Health worker": s_["name"], "Cadre": s_["cadre"], "Topic": t["topic"],
+                             "Assessment": a["label"], "Score %": a["pct"], "Rating": a["rating"], "Items scored": a["scored"],
+                             "Items competent": a["competent"], "Assessor": a["assessor"]})
+            it = t["items"].copy()
+            it.insert(0, "Topic", t["topic"]); it.insert(0, "Health worker", s_["name"]); it.insert(0, "Facility", s_["facility"])
+            long.append(it)
+    sheets = {"Summary": pd.DataFrame(summ)}
+    for i, s_ in enumerate(staff):                              # one sheet per health worker with every question
+        frames = []
+        for t in s_["topics"]:
+            x = t["items"].copy(); x.insert(0, "Topic", t["topic"]); frames.append(x)
+        if frames:
+            sheets[f"{i + 1} {s_['name']}"[:31]] = pd.concat(frames, ignore_index=True)
+    return to_excel(sheets)
+
+
+def docx_staff_reports(staff: list) -> bytes:
+    """One Word file: a report per health worker, each starting on a new page."""
+    doc = _new_doc()
+    _header_footer(doc, "Health worker competency report" if len(staff) == 1 else f"Health worker competency reports ({len(staff)})")
+    for i, s_ in enumerate(staff):
+        if i:
+            doc.add_page_break()
+        _write_staff(doc, s_)
+    buf = io.BytesIO(); doc.save(buf)
+    return buf.getvalue()
+
+
+def _write_staff(doc, s_):
+    t = doc.add_table(rows=1, cols=1)
+    _table_style(t, borders="none", pad=(200, 200, 260, 260), widths_cm=[PAGE_W_CM])
+    c = t.rows[0].cells[0]; _shade(c, NAVY); c.text = ""
+    p = c.paragraphs[0]; p.paragraph_format.space_after = 0
+    _run(p, "HEALTH WORKER COMPETENCY REPORT", size=9, bold=True, color=LIGHT_BLUE)
+    p = c.add_paragraph(); p.paragraph_format.space_after = 0
+    _run(p, s_["name"], size=21, bold=True, color="FFFFFF")
+    p = c.add_paragraph(); p.paragraph_format.space_before = 0
+    _run(p, "   ·   ".join(b for b in (s_["cadre"], s_["unit"], s_["facility"]) if b), size=10, color="DCE6F5")
+    _para(doc, after=6)
+    if not s_["topics"]:
+        _text(doc, "No competency assessments recorded for this health worker.", italic=True, color=GREY)
+        return
+    # overview: latest score per topic
+    ov = pd.DataFrame([{"Topic": t["topic"], "Assessments": len(t["assessments"]),
+                        "Latest": t["assessments"][-1]["label"], "Score %": t["assessments"][-1]["pct"],
+                        "Rating": t["assessments"][-1]["rating"], "Questions below competent": len(t["gaps"])}
+                       for t in s_["topics"]])
+    _heading(doc, "Summary")
+    _add_table(doc, ov)
+    for t in s_["topics"]:
+        _heading(doc, t["topic"])
+        a = t["assessments"]
+        trend = "  ->  ".join(f"{x['label']}: {x['pct']:.0f}% ({x['rating']})" if x["pct"] == x["pct"] else f"{x['label']}: -" for x in a)
+        _text(doc, trend, size=10)
+        if len(a) > 1 and a[0]["pct"] == a[0]["pct"] and a[-1]["pct"] == a[-1]["pct"]:
+            ch = a[-1]["pct"] - a[0]["pct"]
+            _text(doc, f"Change since {a[0]['label']}: {ch:+.0f} points.", italic=True, color=GREY, size=9)
+        if t.get("change_note"):
+            _text(doc, t["change_note"], size=9.5)
+        _add_table(doc, t["items"], max_rows=120)
+        if t["gaps"]:
+            _text(doc, "Focus areas for mentorship (latest assessment, below competent):", size=10, after=2)
+            for g in t["gaps"][:15]:
+                p = _para(doc, after=1); _run(p, "•  " + g, size=9.5)
+        if t["comments"]:
+            _text(doc, "Assessor comments: " + " | ".join(t["comments"][:5]), italic=True, color=GREY, size=9)
 
 
 def _banner(doc, rep):
