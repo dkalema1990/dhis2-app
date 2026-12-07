@@ -192,9 +192,6 @@ with t3:
         st.divider()
         st.subheader("Report for each health worker")
         st.caption("Every competency question with the worker's score, baseline against follow-up, and the focus areas for mentorship.")
-        st.write("rp module:", rp.__file__)
-        st.write("has staff_list:", hasattr(rp, "staff_list"))
-        st.write([n for n in dir(rp) if "staff" in n.lower()])
         sl = rp.staff_list(D)
         if f_opt != "All":
             sl = sl[sl["Facility"] == f_opt]
@@ -256,8 +253,15 @@ with t4:
         x, y = st.columns(2)
         x.markdown("**By facility**"); x.dataframe(at_["by_facility"], hide_index=True, use_container_width=True)
         y.markdown("**By owner**"); y.dataframe(at_["by_owner"], hide_index=True, use_container_width=True)
-        st.download_button("⬇️ Download Excel", rp.to_excel({"Actions": at_["actions"], "By facility": at_["by_facility"], "By owner": at_["by_owner"]}),
-                           file_name="action_plan_tracker.xlsx", mime=XLSX, key="dl_act")
+        inc_done = st.checkbox("Include completed actions in the Word report", value=True, key="ra_inc_done")
+        _word_act = rp.docx_action_tracker(at_, include_done=inc_done)
         _xl_rp_mail_act = rp.to_excel({"Actions": at_["actions"], "By facility": at_["by_facility"], "By owner": at_["by_owner"]})
-        mailer.panel("rp_mail_act", [("action_plan_tracker.xlsx", _xl_rp_mail_act, XLSX)], "Action plan tracker",
+        _w = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        b1, b2 = st.columns(2)
+        b1.download_button("⬇️ Download Word report", _word_act, file_name="action_plan_tracker.docx", mime=_w,
+                           key="dl_act_w", use_container_width=True)
+        b2.download_button("⬇️ Download Excel", _xl_rp_mail_act, file_name="action_plan_tracker.xlsx", mime=XLSX,
+                           key="dl_act", use_container_width=True)
+        mailer.panel("rp_mail_act", [("action_plan_tracker.docx", _word_act, _w), ("action_plan_tracker.xlsx", _xl_rp_mail_act, XLSX)],
+                     "Action plan tracker",
                      "Dear colleagues,\n\nPlease find attached the action plan tracker.\n\nRegards,\n" + st.session_state["user"]["display_name"], "action plan tracker")

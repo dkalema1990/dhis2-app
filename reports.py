@@ -884,6 +884,86 @@ def _write_staff(doc, s_):
             _text(doc, "Assessor comments: " + " | ".join(t["comments"][:5]), italic=True, color=GREY, size=9)
 
 
+# ======================================================================
+# Action plan tracker as a Word report
+# ======================================================================
+def _tiles(doc, tiles):
+    """Summary tiles: [(label, value, colour_key)] where colour_key is a CHIP key or ''."""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    t = doc.add_table(rows=1, cols=len(tiles))
+    _table_style(t, borders="none", pad=(110, 110, 120, 120), widths_cm=[PAGE_W_CM / len(tiles)] * len(tiles))
+    for cell, (label, val, key) in zip(t.rows[0].cells, tiles):
+        bg, fg = CHIP.get(key, (BAND, NAVY))
+        _shade(cell, bg); cell.text = ""
+        p = cell.paragraphs[0]; p.alignment = WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_after = 0
+        _run(p, label.upper(), size=7, bold=True, color=GREY)
+        p = cell.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_after = 0
+        _run(p, str(val), size=22, bold=True, color=fg)
+        tcPr = cell._tc.get_or_add_tcPr(); b = OxmlElement("w:tcBorders")
+        for side in ("left", "right"):
+            e = OxmlElement(f"w:{side}"); e.set(qn("w:val"), "single"); e.set(qn("w:sz"), "24"); e.set(qn("w:color"), "FFFFFF"); b.append(e)
+        tcPr.append(b)
+    _para(doc, after=2)
+
+
+def docx_action_tracker(at_: dict, include_done: bool = True, today=None) -> bytes:
+    tt = at_["totals"]
+    today = today or date.today()
+    doc = _new_doc()
+    _header_footer(doc, "Action plan tracker")
+    t = doc.add_table(rows=1, cols=1)
+    _table_style(t, borders="none", pad=(200, 200, 260, 260), widths_cm=[PAGE_W_CM])
+    c = t.rows[0].cells[0]; _shade(c, NAVY); c.text = ""
+    p = c.paragraphs[0]; p.paragraph_format.space_after = 0
+    _run(p, "CORRECTIVE ACTION PLAN TRACKER", size=9, bold=True, color=LIGHT_BLUE)
+    p = c.add_paragraph(); p.paragraph_format.space_after = 0
+    _run(p, "Action plan progress", size=21, bold=True, color="FFFFFF")
+    p = c.add_paragraph(); p.paragraph_format.space_before = 0
+    _run(p, f"As at {today.strftime('%d %B %Y')}   ·   {tt['total']} actions", size=10, color="DCE6F5")
+    _para(doc, after=6)
+    if not tt["total"]:
+        _text(doc, "No action plans recorded yet.", italic=True, color=GREY)
+        buf = io.BytesIO(); doc.save(buf); return buf.getvalue()
+
+    pct = tt["pct_done"] or 0
+    _tiles(doc, [("Actions", tt["total"], ""), ("Done", f"{tt['done']}  ({pct}%)", "Green"),
+                 ("Open", tt["open"], "Amber" if tt["open"] else ""), ("Overdue", tt["overdue"], "Red" if tt["overdue"] else "Green")])
+    det = at_["actions"].copy()
+    det["Overdue by (days)"] = pd.to_numeric(det["Overdue by (days)"], errors="coerce").fillna(0).astype(int)
+    is_done = det["Status"].astype(str).str.lower() == "done"
+    cols = [c_ for c_ in ("Facility", "Challenge", "Action", "Owner", "Due", "Status", "Overdue by (days)", "Comment") if c_ in det.columns]
+    if "Comment" in cols and not det["Comment"].astype(str).str.strip().ne("").any():
+        cols.remove("Comment")
+
+    over = det[(det["Overdue by (days)"] > 0) & ~is_done]
+    openn = det[(det["Overdue by (days)"] <= 0) & ~is_done]
+    _heading(doc, f"Overdue actions ({len(over)})")
+    if over.empty:
+        _text(doc, "No overdue actions.", italic=True, color=GREY)
+    else:
+        _add_table(doc, over[cols].rename(columns={"Overdue by (days)": "Days overdue"}), max_rows=80)
+    _heading(doc, f"Open actions, not yet due ({len(openn)})")
+    if openn.empty:
+        _text(doc, "None.", italic=True, color=GREY)
+    else:
+        _add_table(doc, openn[[c_ for c_ in cols if c_ != "Overdue by (days)"]], max_rows=80)
+    _heading(doc, "By facility")
+    _add_table(doc, at_["by_facility"])
+    _heading(doc, "By person responsible")
+    _add_table(doc, at_["by_owner"])
+    if include_done:
+        dn = det[is_done]
+        _heading(doc, f"Completed actions ({len(dn)})")
+        if dn.empty:
+            _text(doc, "None completed yet.", italic=True, color=GREY)
+        else:
+            _add_table(doc, dn[[c_ for c_ in cols if c_ not in ("Overdue by (days)",)]], max_rows=80)
+    buf = io.BytesIO(); doc.save(buf)
+    return buf.getvalue()
+
+
 def _banner(doc, rep):
     t = doc.add_table(rows=1, cols=1)
     _table_style(t, borders="none", pad=(200, 200, 260, 260), widths_cm=[PAGE_W_CM])
