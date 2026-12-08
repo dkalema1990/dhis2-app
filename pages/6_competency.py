@@ -293,7 +293,7 @@ with tab_results:
             else:
                 _bg = {"Overdue": "background-color:#FFC7CE", "Due now": "background-color:#FFEB9C", "Coming up": "background-color:#DDEBF7"}
                 _sty = _due.style
-                st.dataframe((_sty.map if hasattr(_sty, "map") else _sty.applymap)(lambda v: _bg.get(v, ""), subset=["Status"]),
+                st.dataframe((_sty.map if hasattr(_sty, "map") else _sty.applymap)(lambda v: _bg.get(v, ""), subset=["Status"]).set_properties(**{"color": "#C00000", "font-weight": "600"}),
                              hide_index=True, use_container_width=True,
                              column_config={"Score %": st.column_config.NumberColumn(format="%.0f%%")})
                 st.caption(f"A follow-up is due {comp.followup_days()} days after the last assessment in a topic. "

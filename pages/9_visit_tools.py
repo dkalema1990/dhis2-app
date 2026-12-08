@@ -314,7 +314,7 @@ with tab_follow:
         _show = _sel[["n", "challenge", "corrective_action", "responsible_person", "timeline", "status", "comment"]]
         st.caption("Colours: 🟩 Done · 🟨 Partially done · 🟥 Not done · 🟦 Not yet due")
         _sty = _show.style
-        _ed = st.data_editor((_sty.map if hasattr(_sty, "map") else _sty.applymap)(vt.status_style, subset=["status"]), hide_index=True, use_container_width=True, key=f"vt_fu_ed_{_kid}",
+        _ed = st.data_editor((_sty.map if hasattr(_sty, "map") else _sty.applymap)(vt.status_style, subset=["status"]).apply(lambda c: ["color:#C00000" if st_ != "Done" else "" for st_ in _show["status"]], subset=["challenge", "corrective_action"]), hide_index=True, use_container_width=True, key=f"vt_fu_ed_{_kid}",
                              disabled=[c for c in _show.columns if c not in ("status", "comment")] if can_act else list(_show.columns),
                              column_config={"n": "#", "challenge": "Challenge", "corrective_action": "Corrective action",
                                             "responsible_person": "Responsible", "timeline": "Due",
