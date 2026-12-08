@@ -55,7 +55,20 @@ DIVISIONS = ["Central", "Kawempe", "Lubaga", "Makindye", "Nakawa"]
 FACILITY_LEVELS = [("hc2", "HC II"), ("hc3", "HC III"), ("hc4", "HC IV"), ("hospital", "Hospital"), ("clinic", "Clinic/DIC")]
 VISIT_TYPES = [("baseline", "Baseline (pre-assessment)"), ("follow_up", "Follow-up")]
 VISIT_MODES = [("onsite", "Onsite"), ("virtual", "Virtual"), ("joint", "Joint ROM-KCCA")]
-FOLLOWUP_STATUS = [("D", "Done"), ("P", "Partially done"), ("N", "Not done")]
+FOLLOWUP_STATUS = [("D", "Done"), ("P", "Partially done"), ("N", "Not done"), ("U", "Not yet due")]
+# what the person filling the Kobo form sees (the stored label stays Done / Partially done / Not done / Not yet due)
+KOBO_STATUS_LABEL = {"D": "Completed", "P": "Partially done", "N": "Pending action (not done)", "U": "Not yet due"}
+# action status colours shown in the app's tables: completed green, partially done yellow, not done red, not yet due blue
+STATUS_BG = {"done": "#C6EFCE", "completed": "#C6EFCE", "partially done": "#FFEB9C",
+             "not done": "#FFC7CE", "pending action (not done)": "#FFC7CE", "not yet due": "#DDEBF7"}
+
+
+def status_style(v) -> str:
+    bg = STATUS_BG.get(str(v).strip().lower())
+    return f"background-color:{bg}" if bg else ""
+
+
+MAX_PREV = 8                # previous actions shown one by one in the Kobo form
 ESCALATE = [("facility", "Facility"), ("division", "Division"), ("kcca", "KCCA")]
 MENTOR_METHODS = [("side_by_side", "Side-by-side / bedside"), ("case_review", "Case review"),
                   ("demo", "Demonstration & return demonstration"), ("simulation", "Simulation / drill"),
@@ -342,11 +355,43 @@ def build_xlsform(ipi_df: pd.DataFrame, routine_df: pd.DataFrame, items_df: pd.D
         _r("text", "data_element", "Data element / service area of the visit (optional)", "Filled in automatically when opened from the dashboard."),
         _r("text", "prev_actions", "Previous visit's action plan (for reference)",
            "Filled in automatically. Mark the status of each action in the follow-up table under the action plan (section 3).",
-           default="'" + NOT_LOADED + "'", appearance="multiline", ro="yes"),
+           default="'" + NOT_LOADED + "'", appearance="multiline", ro="yes", relevant="${pa_n} = 0"),
+        _r("text", "followup_due", "Health workers due for a follow-up competency assessment (for reference)",
+           "Filled in automatically from the app: who was assessed before and is due again, with the topic.",
+           default="'" + FOLLOWUP_NOT_LOADED + "'", appearance="multiline", ro="yes"),
         _r("select_one visit_sources", "visit_source", "How is this visit being done?",
            "Set automatically: 'Linked' when opened from the dashboard button, otherwise 'Standalone'.",
            default="'standalone'", ro="yes"),
         _r("text", "assessor", "Your name", required="yes"),
+
+        # ---- follow-up of the previous visit's actions: one block per action, filled in from the app.
+        # (top-level on purpose: Kobo web forms can only pre-fill top-level questions)
+        _r("integer", "pa_n", "Number of actions from the last visit to follow up",
+           "Filled in automatically from the app. Each action is listed below: mark its status.", default="0", ro="yes"),
+        _r("text", "pa_1", "Action 1 from the last visit", relevant="${pa_n} >= 1", appearance=ML, ro="yes"),
+        _r("select_one followup_status", "pa_1_st", "Status of action 1", relevant="${pa_n} >= 1", required="yes"),
+        _r("text", "pa_1_cm", "Evidence / comment on action 1", relevant="${pa_n} >= 1", appearance=ML),
+        _r("text", "pa_2", "Action 2 from the last visit", relevant="${pa_n} >= 2", appearance=ML, ro="yes"),
+        _r("select_one followup_status", "pa_2_st", "Status of action 2", relevant="${pa_n} >= 2", required="yes"),
+        _r("text", "pa_2_cm", "Evidence / comment on action 2", relevant="${pa_n} >= 2", appearance=ML),
+        _r("text", "pa_3", "Action 3 from the last visit", relevant="${pa_n} >= 3", appearance=ML, ro="yes"),
+        _r("select_one followup_status", "pa_3_st", "Status of action 3", relevant="${pa_n} >= 3", required="yes"),
+        _r("text", "pa_3_cm", "Evidence / comment on action 3", relevant="${pa_n} >= 3", appearance=ML),
+        _r("text", "pa_4", "Action 4 from the last visit", relevant="${pa_n} >= 4", appearance=ML, ro="yes"),
+        _r("select_one followup_status", "pa_4_st", "Status of action 4", relevant="${pa_n} >= 4", required="yes"),
+        _r("text", "pa_4_cm", "Evidence / comment on action 4", relevant="${pa_n} >= 4", appearance=ML),
+        _r("text", "pa_5", "Action 5 from the last visit", relevant="${pa_n} >= 5", appearance=ML, ro="yes"),
+        _r("select_one followup_status", "pa_5_st", "Status of action 5", relevant="${pa_n} >= 5", required="yes"),
+        _r("text", "pa_5_cm", "Evidence / comment on action 5", relevant="${pa_n} >= 5", appearance=ML),
+        _r("text", "pa_6", "Action 6 from the last visit", relevant="${pa_n} >= 6", appearance=ML, ro="yes"),
+        _r("select_one followup_status", "pa_6_st", "Status of action 6", relevant="${pa_n} >= 6", required="yes"),
+        _r("text", "pa_6_cm", "Evidence / comment on action 6", relevant="${pa_n} >= 6", appearance=ML),
+        _r("text", "pa_7", "Action 7 from the last visit", relevant="${pa_n} >= 7", appearance=ML, ro="yes"),
+        _r("select_one followup_status", "pa_7_st", "Status of action 7", relevant="${pa_n} >= 7", required="yes"),
+        _r("text", "pa_7_cm", "Evidence / comment on action 7", relevant="${pa_n} >= 7", appearance=ML),
+        _r("text", "pa_8", "Action 8 from the last visit", relevant="${pa_n} >= 8", appearance=ML, ro="yes"),
+        _r("select_one followup_status", "pa_8_st", "Status of action 8", relevant="${pa_n} >= 8", required="yes"),
+        _r("text", "pa_8_cm", "Evidence / comment on action 8", relevant="${pa_n} >= 8", appearance=ML),
 
         # ---- Part A: visit information (mentorship tool)
         _r("begin_group", "grp_visit_info", "Visit information"),
@@ -417,8 +462,8 @@ def build_xlsform(ipi_df: pd.DataFrame, routine_df: pd.DataFrame, items_df: pd.D
 
         # ---- 3. action plan matrix
         _r("begin_group", "grp_actions", "3. Action plan matrix"),
-        _r("begin_repeat", "rep_followup", "Follow-up of the previous visit's action plan",
-           "Copy each action agreed at the last visit and mark its status. Skip this on a first visit."),
+        _r("begin_repeat", "rep_followup", "Follow-up of OTHER earlier actions (only if not listed at the top of the form)",
+           "Most previous actions are listed at the top of the form with their own status box. Use this only for an action that is not there."),
         _r("text", "fu_action", "Action agreed at the last visit", required="yes", appearance=ML),
         _r("text", "fu_responsible", "Responsible"),
         _r("date", "fu_due", "Due date"),
@@ -463,6 +508,7 @@ def build_xlsform(ipi_df: pd.DataFrame, routine_df: pd.DataFrame, items_df: pd.D
                "Choose No if you will do the competency assessment in the app, or at another time.", required="yes"),
             _r("end_group"),
             _r("begin_group", "grp_competency", "6. Competency assessment", relevant="${continue_competency} = 'yes'"),
+            _r("note", "followup_note", "**Due for a follow-up at this facility:**\n${followup_due}"),
             _r("begin_repeat", "rep_competency", "Health workers assessed",
                "Assess each health worker separately — use the + button to add the next health worker."),
             _r("text", "mentee_name", "Health worker being assessed (full name)", required="yes"),
@@ -534,7 +580,7 @@ def build_xlsform(ipi_df: pd.DataFrame, routine_df: pd.DataFrame, items_df: pd.D
     ch += [("cadres", competency.slug(c), c) for c in competency.CADRES]
     ch += [("divisions", competency.slug(d), d) for d in DIVISIONS]
     ch += [("facility_levels", c, l) for c, l in FACILITY_LEVELS] + [("visit_types", c, l) for c, l in VISIT_TYPES]
-    ch += [("visit_modes", c, l) for c, l in VISIT_MODES] + [("followup_status", c, l) for c, l in FOLLOWUP_STATUS]
+    ch += [("visit_modes", c, l) for c, l in VISIT_MODES] + [("followup_status", c, KOBO_STATUS_LABEL.get(c, l)) for c, l in FOLLOWUP_STATUS]
     ch += [("escalate_to", c, l) for c, l in ESCALATE] + [("mentor_methods", c, l) for c, l in MENTOR_METHODS]
     ch += [("qi_status", c, l) for c, l in QI_STATUS] + [("ratings", c, l) for c, l in RATINGS]
     ch += [("visit_sources", c, l) for c, l in VISIT_SOURCES]
@@ -705,6 +751,8 @@ def submission_to_tables(sub: dict, links_fn=None, ipi_labels: dict | None = Non
                              "status": dict(FOLLOWUP_STATUS).get(_txt(e.get("fu_status")), _txt(e.get("fu_status"))),
                              "comment": _txt(e.get("fu_comment"))})
 
+    followup = followup_from_slots(flat, base) + followup          # one block per earlier action, then any extra rows
+
     uploads = [_txt(flat.get(f)) for f in UPLOAD_FIELDS if _txt(flat.get(f))]
     main = {**base, "assessor": _txt(flat.get("assessor")) or str(sub.get("_submitted_by") or ""),
             "attendance_method": ATT_LABEL.get(_txt(flat.get("attendance_method")), _txt(flat.get("attendance_method"))),
@@ -863,6 +911,8 @@ def ssm_row_from_visit(sub: dict, links_fn, avg_pct, loc=("", "", ""), attendanc
 # Previous visit's action plan: shown in the Kobo form and tracked in the app
 # ---------------------------------------------------------------------
 STATUS_LABEL = dict(FOLLOWUP_STATUS)
+NO_FOLLOWUP = "No health workers are due for a follow-up competency assessment at this facility (nobody is due now or within the next 30 days)."
+FOLLOWUP_NOT_LOADED = "The follow-up list was not loaded - this form was not opened from the visit button in the app."
 NO_PREVIOUS = "No previous action plan for this facility."
 NOT_LOADED = "The previous action plan was not loaded - this form was not opened from the visit button in the app."
 
@@ -931,6 +981,61 @@ def plan_text(plan: pd.DataFrame, max_items: int = 12, max_chars: int = 1500) ->
         lines.append(f"... and {len(rows) - max_items} more (see the app).")
     text = "\n".join(lines)
     return text if len(text) <= max_chars else text[:max_chars - 30].rstrip() + "\n... (cut short, see the app)"
+
+
+def followup_due_note(facility: str, today=None, max_lines: int = 40) -> str:
+    """Text for the form's read-only box: who is due (or soon due) for a FOLLOW-UP competency assessment and in which topic."""
+    try:
+        due = competency.followup_due(competency.get_assessments(), facility, today)
+    except Exception:
+        return ""
+    due = due[due["Status"].isin(["Overdue", "Due now", "Coming up"])]
+    if due.empty:
+        return NO_FOLLOWUP
+    lines = [f"{len(due)} due for a follow-up competency assessment (baseline or earlier follow-up was {competency.followup_days()}+ days ago):"]
+    for r in due.head(max_lines).itertuples():
+        when = (f"overdue by {abs(int(r.Days))} days" if r.Status == "Overdue" else
+                "due now" if r.Status == "Due now" else f"due in {int(r.Days)} days")
+        lines.append(f"- {r._1} ({r.Cadre}): {r.Topic}. Last {str(r._5).lower()} {r._6} ({r._7:.0f}%), {when}.")
+    if len(due) > max_lines:
+        lines.append(f"... and {len(due) - max_lines} more (see the Competency page).")
+    return "\n".join(lines)
+
+
+def previous_action_slots(facility: str, exclude_ref: str = "") -> dict:
+    """Pre-fill values for the form's one-block-per-action follow-up: {'pa_n': n, 'pa_1': text, ...} for the facility's
+    last visit that had an action plan (at most MAX_PREV actions; the rest stay in the app)."""
+    try:
+        plans = previous_plans(gsheets.get_table("VisitActions"), gsheets.get_table("ActionStatus"), gsheets.get_table("VisitFollowUp"))
+        plan = latest_plan(plans, facility, exclude_ref)
+    except Exception:
+        return {}
+    if plan is None or plan.empty:
+        return {}
+    out = {}
+    for i, r in enumerate(plan.head(MAX_PREV).itertuples(), 1):
+        due = str(r.timeline)[:10] or "-"
+        out[f"pa_{i}"] = (f"{r.n}. {r.challenge}\nAction: {r.corrective_action}\n"
+                          f"Responsible: {r.responsible_person or '-'}  |  Due: {due}\nCurrent status: {r.status}")
+    out["pa_n"] = len(out)
+    return out
+
+
+_SLOT_ACTION = re.compile(r"\nAction: (.*?)\nResponsible: (.*?)\s*\|\s*Due: (\S*)", re.S)
+
+
+def followup_from_slots(flat: dict, base: dict) -> list:
+    """VisitFollowUp rows from the per-action blocks of a submitted form."""
+    rows = []
+    for i in range(1, MAX_PREV + 1):
+        text, code = _txt(flat.get(f"pa_{i}")), _txt(flat.get(f"pa_{i}_st"))
+        if not text or not code:
+            continue
+        m = _SLOT_ACTION.search(text)
+        action, owner, due = (m.group(1).strip(), m.group(2).strip(), m.group(3).strip()) if m else (text, "", "")
+        rows.append({**base, "action": action, "responsible": "" if owner == "-" else owner, "due_date": "" if due == "-" else due[:10],
+                     "status": dict(FOLLOWUP_STATUS).get(code, code), "comment": _txt(flat.get(f"pa_{i}_cm"))})
+    return rows
 
 
 def previous_actions_note(facility: str, exclude_ref: str = "") -> str:

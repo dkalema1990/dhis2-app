@@ -482,8 +482,8 @@ def to_excel(sheets: dict, title: str = "") -> bytes:
 # Word (facility visit report)
 # ---------------------------------------------------------------------
 NAVY, BLUE, LIGHT_BLUE, BAND, LINE, GREY = "1F3A5F", "2F6DB5", "8FB4DE", "F3F6FA", "D5DCE8", "6B7280"
-CHIP = {"Green": ("E3F1DF", "2E7D32"), "Amber": ("FFF1CC", "9A6700"), "Red": ("FBE3E3", "B42318")}
-STATUS_CHIP = {"done": "Green", "partially done": "Amber", "not done": "Red", "not yet reviewed": None,
+CHIP = {"Green": ("E3F1DF", "2E7D32"), "Amber": ("FFF1CC", "9A6700"), "Red": ("FBE3E3", "B42318"), "Blue": ("DDEBF7", "1F4E79")}
+STATUS_CHIP = {"done": "Green", "partially done": "Amber", "not done": "Red", "not yet due": "Blue", "not yet reviewed": None,
                "competent": "Green", "needs improvement": "Amber", "not competent": "Red",
                "improved": "Green", "declined": "Red"}
 PAGE_W_CM = 17.0

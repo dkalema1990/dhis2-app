@@ -32,7 +32,7 @@ def _style(df):
     if df is None or df.empty:
         return df
     colours = {"Green": "background-color:#C6EFCE", "Amber": "background-color:#FFEB9C", "Red": "background-color:#FFC7CE"}
-    return df.style.map(lambda v: colours.get(v, ""))
+    return df.style.map(lambda v: colours.get(v) or rp.vt.status_style(v))
 
 
 def _show(df, **kw):

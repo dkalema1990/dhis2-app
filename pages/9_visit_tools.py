@@ -312,7 +312,9 @@ with tab_follow:
         _opts = ["Not yet reviewed"] + [l for _, l in vt.FOLLOWUP_STATUS]
         _sel["status"] = _sel["status"].where(_sel["status"].isin(_opts), "Not yet reviewed")
         _show = _sel[["n", "challenge", "corrective_action", "responsible_person", "timeline", "status", "comment"]]
-        _ed = st.data_editor(_show, hide_index=True, use_container_width=True, key=f"vt_fu_ed_{_kid}",
+        st.caption("Colours: 🟩 Done · 🟨 Partially done · 🟥 Not done · 🟦 Not yet due")
+        _sty = _show.style
+        _ed = st.data_editor((_sty.map if hasattr(_sty, "map") else _sty.applymap)(vt.status_style, subset=["status"]), hide_index=True, use_container_width=True, key=f"vt_fu_ed_{_kid}",
                              disabled=[c for c in _show.columns if c not in ("status", "comment")] if can_act else list(_show.columns),
                              column_config={"n": "#", "challenge": "Challenge", "corrective_action": "Corrective action",
                                             "responsible_person": "Responsible", "timeline": "Due",
