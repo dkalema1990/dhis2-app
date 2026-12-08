@@ -495,3 +495,47 @@ def submission_to_rows(sub: dict, items_df: pd.DataFrame, column_map: dict | Non
         code = {"NA": "NA", "N/A": "NA"}.get(code, str(v).strip())
         rows.append({**base, "item_id": it["item_id"], "competency": it["competency"], "score": code})
     return rows
+
+
+# ---------------------------------------------------------------------
+# Who is due for a follow-up competency assessment
+# ---------------------------------------------------------------------
+FOLLOWUP_DAYS = 90          # a health worker is due again this many days after their last assessment in a topic
+SOON_DAYS = 30              # "coming up" = due within this many days
+
+
+def followup_days() -> int:
+    """The follow-up interval; set `followup_days = 60` under a [competency] section in the secrets to change it."""
+    try:
+        import streamlit as st
+        return int(st.secrets["competency"]["followup_days"])
+    except Exception:
+        return FOLLOWUP_DAYS
+
+
+def followup_due(df: pd.DataFrame, facility: str = "", today=None, days: int | None = None) -> pd.DataFrame:
+    """One row per health worker and topic, from their LATEST assessment:
+    Health worker, Cadre, Facility, Topic, Last assessment (type + date), Score %, Follow-up due, Status, Days.
+    Status: Overdue (past the due date) / Due now (due within 7 days) / Coming up (within 30 days) / Not yet due."""
+    cols = ["Health worker", "Cadre", "Facility", "Topic", "Last assessment", "Last assessed", "Score %", "Follow-up due", "Status", "Days"]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+    d = df
+    if facility:
+        d = d[d["facility_key"] == str(facility).strip().lower()]
+    if d.empty:
+        return pd.DataFrame(columns=cols)
+    s = summarize(latest_per_worker_area(d))
+    if s.empty:
+        return pd.DataFrame(columns=cols)
+    days = days or followup_days()
+    today = pd.Timestamp(today or pd.Timestamp.today().date())
+    last = pd.to_datetime(s["assessment_date"].astype(str).str[:10], errors="coerce")
+    due = last + pd.Timedelta(days=days)
+    left = (due - today).dt.days
+    status = left.map(lambda v: "-" if pd.isna(v) else "Overdue" if v < 0 else "Due now" if v <= 7 else "Coming up" if v <= SOON_DAYS else "Not yet due")
+    out = pd.DataFrame({"Health worker": s["mentee_name"], "Cadre": s["cadre"], "Facility": s["facility"], "Topic": s["service_area"],
+                        "Last assessment": s["assessment_type"], "Last assessed": last.dt.strftime("%Y-%m-%d"),
+                        "Score %": s["pct_competent"], "Follow-up due": due.dt.strftime("%Y-%m-%d"), "Status": status, "Days": left})
+    order = {"Overdue": 0, "Due now": 1, "Coming up": 2, "Not yet due": 3, "-": 4}
+    return out.assign(_o=out["Status"].map(order)).sort_values(["_o", "Days", "Health worker"]).drop(columns="_o").reset_index(drop=True)

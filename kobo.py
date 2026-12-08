@@ -469,12 +469,12 @@ def visit_step_keys() -> list:
     return ["TOOLS"] if "TOOLS" in linked else linked
 
 
-def visit_steps(facility: str, data_element: str, period, visit_ref: str, prev_actions: str = "") -> list:
+def visit_steps(facility: str, data_element: str, period, visit_ref: str, prev_actions: str = "", followup_due: str = "", prev_slots: dict | None = None) -> list:
     """The ordered Kobo steps of a visit, each with a prefilled link carrying the SAME visit reference."""
     out = []
     for key in visit_step_keys():
         url = prefilled_link(key, facility, data_element if key in ("SSM", "TOOLS") else "", period if key == "SSM" else None,
-                             extra={"visit_ref": visit_ref, **({"prev_actions": prev_actions, "visit_source": "dashboard"} if key == "TOOLS" else {})})
+                             extra={"visit_ref": visit_ref, **({"prev_actions": prev_actions, "followup_due": followup_due, "visit_source": "dashboard", **(prev_slots or {})} if key == "TOOLS" else {})})
         title, note = STEP_INFO[key]
         out.append({"key": key, "title": title, "note": note, "url": url})
     return out

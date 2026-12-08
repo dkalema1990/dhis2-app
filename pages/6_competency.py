@@ -284,6 +284,21 @@ with tab_results:
                       else f"{foll_avg - base_avg:+.1f} pts")
             st.caption(f"Latest assessment per health worker and service area: {fmt(overall)} of items scored competent.")
 
+            st.subheader("Due for a follow-up")
+            _due = comp.followup_due(d)
+            _due = _due[_due["Status"].isin(["Overdue", "Due now", "Coming up"])]
+            if _due.empty:
+                st.caption(f"Nobody is due now or within the next {comp.SOON_DAYS} days "
+                           f"(a follow-up is due {comp.followup_days()} days after the last assessment in a topic).")
+            else:
+                _bg = {"Overdue": "background-color:#FFC7CE", "Due now": "background-color:#FFEB9C", "Coming up": "background-color:#DDEBF7"}
+                _sty = _due.style
+                st.dataframe((_sty.map if hasattr(_sty, "map") else _sty.applymap)(lambda v: _bg.get(v, ""), subset=["Status"]),
+                             hide_index=True, use_container_width=True,
+                             column_config={"Score %": st.column_config.NumberColumn(format="%.0f%%")})
+                st.caption(f"A follow-up is due {comp.followup_days()} days after the last assessment in a topic. "
+                           "This list also appears inside the Kobo visit form when it is opened from the facility's visit button.")
+
             st.subheader("Assessments")
             show = summ[["assessment_date", "facility", "mentee_name", "cadre", "service_area", "assessment_type",
                          "pct_competent", "competent", "scored", "gaps", "assessor", "visit_ref"]]
