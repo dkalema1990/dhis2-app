@@ -352,35 +352,41 @@ with tab_follow:
                     except RuntimeError as e:
                         st.error(f"Couldn't save: {e}")
         if can_act:
-            st.markdown("**Update one action**  \n:gray[page version 12-Dec-F]")
-            _pk, _sk, _ck = f"vt_one_n_{_kid}", f"vt_one_st_{_kid}", f"vt_one_cm_{_kid}"
-            st.selectbox("Action", list(range(len(_show))), key=_pk,
-                         format_func=lambda i: f"{i + 1}. {str(_show.iloc[i]['corrective_action'])[:70]}  [{_show.iloc[i]['status']}]")
-            _c1, _c2 = st.columns([1, 2])
-            _c1.selectbox("New status", _opts[1:], key=_sk)
-            _c2.text_input("Comment / evidence (optional)", key=_ck)
+            _frag = getattr(st, "fragment", None) or getattr(st, "experimental_fragment", None) or (lambda f: f)
 
-            def _save_one(pk, sk, ck, sel_rows, fac, who):
-                st.session_state["vt_clicks"] = st.session_state.get("vt_clicks", 0) + 1
-                try:
-                    pos = int(st.session_state.get(pk, 0))
-                    r = sel_rows[pos]
-                    n = gsheets.append_kobo_rows("ActionStatus", [{
-                        "action_key": r["action_key"], "visit_ref": r["visit_ref"], "facility": fac,
-                        "action": r["corrective_action"], "status": st.session_state.get(sk, ""),
-                        "comment": st.session_state.get(ck, ""), "updated_by": who,
-                        "updated_at": pd.Timestamp.now().isoformat(timespec="seconds")}])
-                    gsheets.get_all.clear()
+            @_frag
+            def _update_one(rows, fac, who, kid, opts):
+                """Own little section: picking an action only redraws this block, not the whole page."""
+                st.markdown("**Update one action**  \n:gray[page version 12-Dec-G]")
+                msg = st.session_state.pop("vt_one_msg", None)
+                if msg:
+                    st.success(msg)
+                labels = {r["action_key"]: f"{r['n']}. {str(r['corrective_action'])[:70]}  [{r['status']}]" for r in rows}
+                by_key = {r["action_key"]: r for r in rows}
+                pk, sk, ck = f"vt_one_n_{kid}", f"vt_one_st_{kid}", f"vt_one_cm_{kid}"
+                st.selectbox("Action", list(labels), key=pk, format_func=lambda k: labels.get(k, k))
+                c1, c2 = st.columns([1, 2])
+                c1.selectbox("New status", opts[1:], key=sk)
+                c2.text_input("Comment / evidence (optional)", key=ck)
+
+                def save():
+                    st.session_state["vt_clicks"] = st.session_state.get("vt_clicks", 0) + 1
                     try:
-                        where = gsheets.read_back("ActionStatus")
+                        r = by_key[st.session_state[pk]]
+                        n = gsheets.append_kobo_rows("ActionStatus", [{
+                            "action_key": r["action_key"], "visit_ref": r["visit_ref"], "facility": fac,
+                            "action": r["corrective_action"], "status": st.session_state.get(sk, ""),
+                            "comment": st.session_state.get(ck, ""), "updated_by": who,
+                            "updated_at": pd.Timestamp.now().isoformat(timespec="seconds")}])
+                        gsheets.get_all.clear()
+                        st.session_state["vt_one_msg"] = (f"Saved: action {r['n']} is now '{st.session_state.get(sk, '')}'. "
+                                                          "Reload the page to see it in the table above.")
                     except Exception as e:
-                        where = f"could not read the tab back ({e})"
-                    st.session_state["vt_flash"] = f"Saved {n} row. Google Sheet: {where}"
-                except Exception as e:
-                    st.session_state["vt_flash_err"] = f"Could not save: {type(e).__name__}: {e}"
+                        st.session_state["vt_one_msg"] = f"Could not save: {type(e).__name__}: {e}"
 
-            st.button("💾 Save this action", type="primary", key=f"vt_one_btn_{_kid}", on_click=_save_one,
-                      args=(_pk, _sk, _ck, _sel.to_dict("records"), _fac, display_name))
+                st.button("💾 Save this action", type="primary", key=f"vt_one_btn_{kid}", on_click=save)
+
+            _update_one(_sel.to_dict("records"), _fac, display_name, _kid, _opts)
         with st.expander("Check what was saved (last 10 status updates)"):
             _log = gsheets.get_table("ActionStatus")
             if _log.empty:
