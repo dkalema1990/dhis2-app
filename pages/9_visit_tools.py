@@ -347,7 +347,7 @@ with tab_follow:
                     except RuntimeError as e:
                         st.error(f"Couldn't save: {e}")
         if can_act:
-            st.markdown("**Update one action**")
+            st.markdown("**Update one action**  \n:gray[page version 12-Dec-D]")
             _m = st.session_state.pop("vt_one_msg", None)
             if _m:
                 st.success(_m)
