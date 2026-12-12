@@ -27,6 +27,9 @@ st.caption("Attendance, root cause analyses, action plans, IPI milestone mapping
 _flash = st.session_state.pop("vt_flash", None)
 if _flash:
     st.success(_flash)
+_ferr = st.session_state.pop("vt_flash_err", None)
+if _ferr:
+    st.error(_ferr)
 
 if not gsheets.is_configured():
     st.warning("Google Sheets isn't configured, so there's nothing to show yet.")
@@ -347,7 +350,7 @@ with tab_follow:
                     except RuntimeError as e:
                         st.error(f"Couldn't save: {e}")
         if can_act:
-            st.markdown("**Update one action**  \n:gray[page version 12-Dec-D]")
+            st.markdown("**Update one action**  \n:gray[page version 12-Dec-E]")
             _m = st.session_state.pop("vt_one_msg", None)
             if _m:
                 st.success(_m)
@@ -359,7 +362,6 @@ with tab_follow:
                 _new_cm = _c2.text_input("Comment / evidence (optional)", key=f"vt_one_cm_{_kid}")
                 _go = st.form_submit_button("💾 Save this action", type="primary")
             if _go:
-                st.info(f"Saving action {int(_pos) + 1} as '{_new_st}' ...")
                 try:
                     _r = _sel.iloc[int(_pos)]
                     _n = gsheets.append_kobo_rows("ActionStatus", [{
@@ -372,10 +374,12 @@ with tab_follow:
                         _where = gsheets.read_back("ActionStatus")
                     except Exception as _e:
                         _where = f"could not read the tab back ({_e})"
-                    st.success(f"Saved {_n} row. Google Sheet: {_where}")
-                    st.caption("Reload the page to see the new status in the table above.")
+                    st.session_state["vt_flash"] = f"Saved {_n} row. Google Sheet: {_where}"
+                    st.toast(f"Saved. {_where}", icon="✅")
+                    st.rerun()
                 except Exception as _e:
-                    st.error(f"Could not save: {type(_e).__name__}: {_e}")
+                    st.session_state["vt_flash_err"] = f"Could not save: {type(_e).__name__}: {_e}"
+                    st.rerun()
         with st.expander("Check what was saved (last 10 status updates)"):
             _log = gsheets.get_table("ActionStatus")
             if _log.empty:
