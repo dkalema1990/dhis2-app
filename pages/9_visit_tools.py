@@ -359,9 +359,10 @@ with tab_follow:
                 _new_cm = _c2.text_input("Comment / evidence (optional)", key=f"vt_one_cm_{_kid}")
                 _go = st.form_submit_button("💾 Save this action", type="primary")
             if _go:
-                _r = _sel.iloc[int(_pos)]
+                st.info(f"Saving action {int(_pos) + 1} as '{_new_st}' ...")
                 try:
-                    gsheets.append_kobo_rows("ActionStatus", [{
+                    _r = _sel.iloc[int(_pos)]
+                    _n = gsheets.append_kobo_rows("ActionStatus", [{
                         "action_key": _r["action_key"], "visit_ref": _r["visit_ref"], "facility": _fac,
                         "action": _r["corrective_action"], "status": _new_st,
                         "comment": _new_cm, "updated_by": display_name,
@@ -371,10 +372,10 @@ with tab_follow:
                         _where = gsheets.read_back("ActionStatus")
                     except Exception as _e:
                         _where = f"could not read the tab back ({_e})"
-                    st.session_state["vt_one_msg"] = f"Saved action {int(_pos) + 1}: {_new_st}. Google Sheet: {_where}"
-                    st.rerun()
-                except RuntimeError as e:
-                    st.error(f"Couldn't save: {e}")
+                    st.success(f"Saved {_n} row. Google Sheet: {_where}")
+                    st.caption("Reload the page to see the new status in the table above.")
+                except Exception as _e:
+                    st.error(f"Could not save: {type(_e).__name__}: {_e}")
         with st.expander("Check what was saved (last 10 status updates)"):
             _log = gsheets.get_table("ActionStatus")
             if _log.empty:
