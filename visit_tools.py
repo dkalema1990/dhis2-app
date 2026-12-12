@@ -941,11 +941,15 @@ def previous_plans(actions_df, status_df=None, followup_df=None) -> pd.DataFrame
     a = actions_df.copy().reset_index(drop=True)
     a["n"] = a.groupby("kobo_id").cumcount() + 1
     a["action_key"] = [action_key(k, n) for k, n in zip(a["kobo_id"], a["n"])]
-    st_map, cm_map = {}, {}
+    st_map, cm_map, st2, cm2 = {}, {}, {}, {}
+    def _k2(vref, fac, act):
+        return (str(vref).strip().lower(), str(fac).strip().lower(), str(act).strip().lower())
     if status_df is not None and not status_df.empty:
         for _, r in status_df.iterrows():                      # later rows win
-            st_map[str(r["action_key"])] = str(r["status"])
-            cm_map[str(r["action_key"])] = str(r.get("comment", ""))
+            st_map[str(r["action_key"]).strip()] = str(r["status"]).strip()
+            cm_map[str(r["action_key"]).strip()] = str(r.get("comment", ""))
+            kk = _k2(r.get("visit_ref", ""), r.get("facility", ""), r.get("action", ""))
+            st2[kk] = str(r["status"]).strip(); cm2[kk] = str(r.get("comment", ""))
     fu_map = {}
     if followup_df is not None and not followup_df.empty:
         for _, r in followup_df.sort_values("visit_date").iterrows():
@@ -953,8 +957,12 @@ def previous_plans(actions_df, status_df=None, followup_df=None) -> pd.DataFrame
     sts, cms = [], []
     for _, r in a.iterrows():
         k = r["action_key"]
+        kk = _k2(r["visit_ref"], r["facility"], r["corrective_action"])
         if k in st_map and st_map[k]:
             sts.append(st_map[k]); cms.append(cm_map.get(k, ""))
+            continue
+        if st2.get(kk):
+            sts.append(st2[kk]); cms.append(cm2.get(kk, ""))
             continue
         fk = str(r["facility"]).strip().lower()
         hit = fu_map.get((fk, str(r["corrective_action"]).strip().lower())) or fu_map.get((fk, str(r["challenge"]).strip().lower()))

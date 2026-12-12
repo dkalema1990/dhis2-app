@@ -368,6 +368,12 @@ with tab_follow:
                     st.rerun()
                 except RuntimeError as e:
                     st.error(f"Couldn't save: {e}")
+        with st.expander("Check what was saved (last 10 status updates)"):
+            _log = gsheets.get_table("ActionStatus")
+            if _log.empty:
+                st.info("Nothing has been written to the ActionStatus tab yet.")
+            else:
+                st.dataframe(_log.tail(10).iloc[::-1], hide_index=True, use_container_width=True)
         st.markdown("**What the Kobo form will show for this facility next visit**")
         st.code(vt.plan_text(vt.latest_plan(_plans, _fac)), language=None)
         with st.expander("All actions not yet done, across facilities"):
