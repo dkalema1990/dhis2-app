@@ -348,23 +348,23 @@ with tab_follow:
                         st.error(f"Couldn't save: {e}")
         if can_act:
             st.markdown("**Update one action**")
-            _pick = st.selectbox("Action", list(_show["n"]), key=f"vt_one_n_{_kid}",
-                                 format_func=lambda n: f"{n}. {str(_show.loc[_show['n'] == n, 'corrective_action'].iloc[0])[:80]}")
-            _cur = _show[_show["n"] == _pick].iloc[0]
-            _c1, _c2 = st.columns([1, 2])
-            _new_st = _c1.selectbox("Status", _opts, index=_opts.index(_cur["status"]) if _cur["status"] in _opts else 0,
-                                    key=f"vt_one_st_{_kid}_{_pick}")
-            _new_cm = _c2.text_input("Comment / evidence", value=str(_cur["comment"] or ""), key=f"vt_one_cm_{_kid}_{_pick}")
-            if st.button("💾 Save this action", key=f"vt_one_save_{_kid}"):
-                _r = _sel.iloc[int(_pick) - 1]
+            with st.form(f"vt_one_form_{_kid}", clear_on_submit=False):
+                _pos = st.selectbox("Action", list(range(len(_show))), key=f"vt_one_n_{_kid}",
+                                    format_func=lambda i: f"{i + 1}. {str(_show.iloc[i]['corrective_action'])[:70]}  [{_show.iloc[i]['status']}]")
+                _c1, _c2 = st.columns([1, 2])
+                _new_st = _c1.selectbox("New status", _opts[1:], key=f"vt_one_st_{_kid}")
+                _new_cm = _c2.text_input("Comment / evidence (optional)", key=f"vt_one_cm_{_kid}")
+                _go = st.form_submit_button("💾 Save this action", type="primary")
+            if _go:
+                _r = _sel.iloc[int(_pos)]
                 try:
                     gsheets.append_kobo_rows("ActionStatus", [{
                         "action_key": _r["action_key"], "visit_ref": _r["visit_ref"], "facility": _fac,
-                        "action": _r["corrective_action"], "status": "" if _new_st == "Not yet reviewed" else _new_st,
+                        "action": _r["corrective_action"], "status": _new_st,
                         "comment": _new_cm, "updated_by": display_name,
                         "updated_at": pd.Timestamp.now().isoformat(timespec="seconds")}])
                     gsheets.get_all.clear()
-                    st.session_state["vt_flash"] = f"Saved action {_pick}: {_new_st}."
+                    st.session_state["vt_flash"] = f"Saved action {int(_pos) + 1}: {_new_st}."
                     st.rerun()
                 except RuntimeError as e:
                     st.error(f"Couldn't save: {e}")
