@@ -348,6 +348,9 @@ with tab_follow:
                         st.error(f"Couldn't save: {e}")
         if can_act:
             st.markdown("**Update one action**")
+            _m = st.session_state.pop("vt_one_msg", None)
+            if _m:
+                st.success(_m)
             with st.form(f"vt_one_form_{_kid}", clear_on_submit=False):
                 _pos = st.selectbox("Action", list(range(len(_show))), key=f"vt_one_n_{_kid}",
                                     format_func=lambda i: f"{i + 1}. {str(_show.iloc[i]['corrective_action'])[:70]}  [{_show.iloc[i]['status']}]")
@@ -368,7 +371,7 @@ with tab_follow:
                         _where = gsheets.read_back("ActionStatus")
                     except Exception as _e:
                         _where = f"could not read the tab back ({_e})"
-                    st.session_state["vt_flash"] = f"Saved action {int(_pos) + 1}: {_new_st}. Google Sheet: {_where}"
+                    st.session_state["vt_one_msg"] = f"Saved action {int(_pos) + 1}: {_new_st}. Google Sheet: {_where}"
                     st.rerun()
                 except RuntimeError as e:
                     st.error(f"Couldn't save: {e}")
