@@ -311,7 +311,7 @@ with tab_follow:
         _sel = _fp[_fp["kobo_id"] == _kid].reset_index(drop=True)
         _opts = ["Not yet reviewed"] + [l for _, l in vt.FOLLOWUP_STATUS]
         _sel["status"] = _sel["status"].where(_sel["status"].isin(_opts), "Not yet reviewed")
-        _show = _sel[["n", "challenge", "corrective_action", "responsible_person", "timeline", "status", "comment"]]
+        _show = _sel[["n", "challenge", "corrective_action", "responsible_person", "timeline", "status", "comment"]].fillna({"comment": ""})
         st.caption("Colours: 🟩 Done · 🟨 Partially done · 🟥 Not done · 🟦 Not yet due")
         _sty = _show.style
         _ed = st.data_editor((_sty.map if hasattr(_sty, "map") else _sty.applymap)(vt.status_style, subset=["status"]).apply(lambda c: ["color:#C00000" if st_ != "Done" else "" for st_ in _show["status"]], subset=["challenge", "corrective_action"]), hide_index=True, use_container_width=True, key=f"vt_fu_ed_{_kid}",
@@ -323,18 +323,25 @@ with tab_follow:
         if can_act:
             if st.button("💾 Save status", type="primary", key=f"vt_fu_save_{_kid}"):
                 _rows = []
-                for (_, old), (_, new) in zip(_show.iterrows(), _ed.iterrows()):
-                    if (old["status"], old["comment"]) != (new["status"], new["comment"]):
-                        _r = _sel.iloc[int(old["n"]) - 1]
+                _edits = (st.session_state.get(f"vt_fu_ed_{_kid}") or {}).get("edited_rows", {})
+                for _i, _ch in _edits.items():
+                    old = _show.iloc[int(_i)]
+                    _st = _ch.get("status", old["status"])
+                    _cm = _ch.get("comment", old["comment"])
+                    if _cm is None:
+                        _cm = ""
+                    if (old["status"], old["comment"] or "") != (_st, _cm):
+                        _r = _sel.iloc[int(_i)]
                         _rows.append({"action_key": _r["action_key"], "visit_ref": _r["visit_ref"], "facility": _fac,
-                                      "action": _r["corrective_action"], "status": "" if new["status"] == "Not yet reviewed" else new["status"],
-                                      "comment": new["comment"], "updated_by": display_name,
+                                      "action": _r["corrective_action"], "status": "" if _st == "Not yet reviewed" else _st,
+                                      "comment": _cm, "updated_by": display_name,
                                       "updated_at": pd.Timestamp.now().isoformat(timespec="seconds")})
                 if not _rows:
                     st.info("Nothing changed.")
                 else:
                     try:
                         gsheets.append_kobo_rows("ActionStatus", _rows)
+                        gsheets.get_all.clear()
                         st.session_state["vt_flash"] = f"Saved {len(_rows)} action status update(s)."
                         st.rerun()
                     except RuntimeError as e:
