@@ -562,12 +562,37 @@ def get_kobo_deleted_ids(sheet: str) -> set:
     return {str(v).strip() for v in df.loc[df["sheet"] == sheet, "kobo_id"] if str(v).strip()}
 
 
+_HDR_OK: set = set()
+
+
+def _ensure_header(ws, sheet: str):
+    """A tab that exists but has no header row (created by hand, or emptied) would swallow the first
+    appended record as its header, so nothing ever shows up. Check once per tab and insert the header."""
+    if sheet in _HDR_OK:
+        return
+    cols = SHEET_COLUMNS[sheet]
+    first = _wrap_gspread_errors(ws.row_values)(1)
+    if [str(c).strip() for c in first[:len(cols)]] != cols:
+        if not first or str(first[0]).strip() not in cols:
+            _wrap_gspread_errors(ws.insert_row)(cols, 1)
+    _HDR_OK.add(sheet)
+
+
+def read_back(sheet: str) -> str:
+    """Straight from Google (not cached): where a tab lives and how many rows it holds. Used to confirm a save."""
+    ws = _get_or_create_ws(sheet)
+    vals = _wrap_gspread_errors(ws.get_all_values)()
+    title = getattr(getattr(ws, "spreadsheet", None), "title", "") or "your Sheet"
+    return f"tab '{ws.title}' in '{title}' now has {max(len(vals) - 1, 0)} data row(s); last row: {vals[-1][:5] if vals else []}"
+
+
 def append_kobo_rows(sheet: str, records: list, chunk: int = 500) -> int:
     """Append many records in a few API calls (not one call per row)."""
     if not records:
         return 0
     cols = SHEET_COLUMNS[sheet]
     ws = _get_or_create_ws(sheet)
+    _ensure_header(ws, sheet)
     rows = [[str(r.get(c, "")) for c in cols] for r in records]
     for i in range(0, len(rows), chunk):
         _wrap_gspread_errors(ws.append_rows)(rows[i:i + chunk])

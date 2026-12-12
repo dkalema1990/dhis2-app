@@ -364,7 +364,11 @@ with tab_follow:
                         "comment": _new_cm, "updated_by": display_name,
                         "updated_at": pd.Timestamp.now().isoformat(timespec="seconds")}])
                     gsheets.get_all.clear()
-                    st.session_state["vt_flash"] = f"Saved action {int(_pos) + 1}: {_new_st}."
+                    try:
+                        _where = gsheets.read_back("ActionStatus")
+                    except Exception as _e:
+                        _where = f"could not read the tab back ({_e})"
+                    st.session_state["vt_flash"] = f"Saved action {int(_pos) + 1}: {_new_st}. Google Sheet: {_where}"
                     st.rerun()
                 except RuntimeError as e:
                     st.error(f"Couldn't save: {e}")
