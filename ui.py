@@ -23,7 +23,6 @@ BADGE = {"green": ("#E3F4E8", "#1E6B33"), "yellow": ("#FFF4CC", "#7A5B00"), "red
 _CSS = f"""
 <style>
 /* ---------- page frame ---------- */
-html, body, [class*="st-"] {{ font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; }}
 .block-container {{ padding-top: 2.2rem; padding-bottom: 4rem; max-width: 1280px; }}
 [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li {{ font-size: 1.02rem; line-height: 1.55; }}
 [data-testid="stCaptionContainer"], .stCaption {{ color: {MUTED}; font-size: .92rem; }}
@@ -50,7 +49,7 @@ h3 {{ font-size: 1.2rem !important; font-weight: 700 !important; color: {PRIMARY
 /* ---------- numbers shown as cards ---------- */
 [data-testid="stMetric"] {{ background: #fff; border: 1px solid {LINE}; border-left: 6px solid {PRIMARY};
     border-radius: 12px; padding: .9rem 1.1rem; box-shadow: 0 1px 3px rgba(20,40,70,.07); }}
-[data-testid="stMetricLabel"] p {{ color: {MUTED}; font-weight: 600; font-size: .92rem; }}
+[data-testid="stMetricLabel"] p {{ color: {MUTED}; font-weight: 600; font-size: .92rem; white-space: normal; overflow: visible; text-overflow: clip; }}
 [data-testid="stMetricValue"] {{ font-weight: 800; color: {INK}; font-size: 2rem; }}
 
 /* ---------- tabs: big, obvious ---------- */
